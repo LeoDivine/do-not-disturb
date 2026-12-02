@@ -17,11 +17,16 @@ export default function UserNav() {
   const [isOpen, setIsOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [user?.avatarUrl]);
 
   // Close the account menu on outside click or Escape
   useEffect(() => {
@@ -50,8 +55,14 @@ export default function UserNav() {
   const initial = (user.name || user.email || "U")[0].toUpperCase();
 
   const avatar = (size: string) =>
-    user.avatarUrl ? (
-      <img src={user.avatarUrl} alt={displayName} className={`${size} rounded-full object-cover`} />
+    user.avatarUrl && !imgError ? (
+      <img
+        src={user.avatarUrl}
+        alt={displayName}
+        referrerPolicy="no-referrer"
+        onError={() => setImgError(true)}
+        className={`${size} rounded-full object-cover`}
+      />
     ) : (
       <div
         className={`${size} rounded-full flex items-center justify-center font-semibold text-xs`}

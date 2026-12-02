@@ -3,7 +3,7 @@
 	"name": "Do Not Disturb — Focus Guard",
 	"version": "1.0.0",
 	"description": "Companion browser extension for Do Not Disturb to deflect distracting websites during focus sessions.",
-	"permissions": ["declarativeNetRequest", "storage", "alarms", "tabs"],
+	"permissions": ["declarativeNetRequest", "storage", "alarms", "tabs", "idle", "notifications"],
 	"host_permissions": ["<all_urls>"],
 	"background": {
 		"service_worker": "background.js"
@@ -23,6 +23,9 @@
 		"32": "icons/icon32.png",
 		"48": "icons/icon48.png",
 		"128": "icons/icon128.png"
+	},
+	"chrome_url_overrides": {
+		"newtab": "newtab.html"
 	},
 	"content_scripts": [
 		{
@@ -72,6 +75,11 @@
 			],
 			"js": ["content.js"],
 			"run_at": "document_start"
+		},
+		{
+			"matches": ["<all_urls>"],
+			"js": ["focus-guard.js"],
+			"run_at": "document_idle"
 		}
 	],
 	"externally_connectable": {

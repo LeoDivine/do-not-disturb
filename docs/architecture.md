@@ -96,6 +96,8 @@ The user interface is built on Next.js 16 with the App Router model:
 - `app/connected-apps/page.tsx`: Hub for viewing and managing connected integrations (Spotify account linking, connection health, and disconnect).
 - `app/callback/page.tsx`: Multi-provider OAuth callback handler (Spotify, Google) featuring single-use code exchange deduplication, opener messaging, and auto-close.
 - `app/blocked/page.tsx`: Deflection destination displaying a mindful breathing interface and the time remaining in the current focus block.
+- `app/leaderboard/page.tsx`: Community Flow Leaderboard displaying relative ranks across Flow XP, Focus Hours, and Habit Streaks.
+- `app/privacy/page.tsx`: Privacy policy and local-first data transparency page.
 - `app/admin/page.tsx`: Stealth, privacy-first Superadmin Command Center gated by `getSuperAdminUser()` (silently redirecting non-superadmins to `/`).
 
 ### 2.2 React Context Model
@@ -117,6 +119,10 @@ State management is separated into distinct single-responsibility React contexts
 
 3. **`ThemeContext` (`context/theme-context.tsx`)**:
    - Manages light, dark, and system theme switching by writing appropriate CSS classes to the `document.documentElement` element.
+
+4. **Client Stores & Cross-Tab Channels**:
+   - **Focus Anchor & Milestones (`lib/focus/focus-store.ts`)**: Persists the primary focus goal (`dnd_primary_anchor`) and checkable session milestones (`dnd_session_milestones`) in `localStorage`, synchronizing across open web app tabs via `BroadcastChannel` (`dnd_focus_sync`) and `StorageEvent`, and across the browser extension New Tab via `content.js`.
+   - **Offline Resilience (`components/offline-banner.tsx`)**: Combines `online`/`offline` DOM events, `navigator.connection` change listeners, tab focus/visibility checks, and lightweight polling to surface instant offline status and trigger automatic `syncNow()` reconciliation on reconnect.
 
 ---
 
@@ -191,6 +197,7 @@ Because regular web pages cannot directly invoke privileged `chrome.*` APIs, a t
    - Instantly deflects any currently open tabs matching the target domains via `chrome.tabs.update`.
    - Stores session state in `chrome.storage.local`.
    - Schedules a `chrome.alarms` timer for automatic unblocking.
+   - Replicates platform settings, theme, gamification XP/level, shortcuts, focus anchor, and session milestones via `DND_SYNC_SETTINGS`, powering the `newtab.html` / `newtab.js` Clean New Tab workspace.
    - Returns an acknowledgment message back down the chain to update the web UI.
 
 ```mermaid

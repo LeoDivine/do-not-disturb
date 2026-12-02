@@ -199,5 +199,240 @@
     }
   });
 
+  // 3. Sync platform settings, theme, gamification level, and user sync state to extension storage
+  const syncPlatformSettingsToExtension = () => {
+    if (!isExtensionAlive()) return;
+    try {
+      const rawSettings = localStorage.getItem("dnd_user_settings");
+      const rawTheme = localStorage.getItem("dnd-theme");
+      const rawGamification = localStorage.getItem("dnd_gamification_v1");
+      const rawSyncProfile = localStorage.getItem("dnd_sync_profile");
+      const rawShortcuts = localStorage.getItem("dnd_shortcuts");
+      const rawShortcutsEnabled = localStorage.getItem("dnd-shortcuts-enabled");
+      const rawBlocklist = localStorage.getItem("dnd_blocklist_endpoints");
+      const rawAnchor = localStorage.getItem("dnd_primary_anchor");
+      const rawAnchorCompleted = localStorage.getItem("dnd_primary_anchor_completed");
+      const rawAnchorUpdatedAt = localStorage.getItem("dnd_primary_anchor_updated_at");
+      const rawMilestones = localStorage.getItem("dnd_session_milestones");
+      const rawMilestonesUpdatedAt = localStorage.getItem("dnd_session_milestones_updated_at");
+      const parsedSettings = rawSettings ? JSON.parse(rawSettings) : null;
+      const parsedGamification = rawGamification ? JSON.parse(rawGamification) : null;
+      const parsedSyncProfile = rawSyncProfile ? JSON.parse(rawSyncProfile) : null;
+      const parsedShortcuts = rawShortcuts ? JSON.parse(rawShortcuts) : null;
+      const parsedBlocklist = rawBlocklist ? JSON.parse(rawBlocklist) : null;
+      const parsedMilestones = rawMilestones ? JSON.parse(rawMilestones) : null;
+      const focusGoal =
+        rawAnchor !== null || rawAnchorUpdatedAt !== null
+          ? {
+              text: rawAnchor || "",
+              completed: rawAnchorCompleted === "true",
+              updatedAt: Number(rawAnchorUpdatedAt) || 0,
+            }
+          : null;
+      const activeDomains = Array.isArray(parsedBlocklist)
+        ? parsedBlocklist
+            .filter((e) => e && e.active && e.domain)
+            .map((e) => ({
+              id: e.id,
+              hostname: e.domain,
+              includeSubdomains: e.includeSubdomains !== false,
+              category: e.category,
+              enabled: true,
+            }))
+        : null;
+
+      if (
+        parsedSettings ||
+        rawTheme ||
+        parsedGamification ||
+        parsedSyncProfile ||
+        parsedShortcuts ||
+        rawShortcutsEnabled !== null ||
+        activeDomains ||
+        focusGoal ||
+        Array.isArray(parsedMilestones)
+      ) {
+        chrome.runtime.sendMessage({
+          type: "DND_SYNC_SETTINGS",
+          settings: parsedSettings,
+          theme: rawTheme || null,
+          gamification: parsedGamification,
+          syncProfile: parsedSyncProfile,
+          shortcuts: parsedShortcuts,
+          shortcutsEnabled: rawShortcutsEnabled !== "false",
+          domains: activeDomains,
+          focusGoal,
+          milestones: Array.isArray(parsedMilestones) ? parsedMilestones : null,
+          milestonesUpdatedAt: Number(rawMilestonesUpdatedAt) || 0,
+        });
+      }
+    } catch {}
+  };
+
+  // Reconcile extension-side focus goal & milestones with web app on startup
+  const pullFocusStateFromExtension = () => {
+    if (!isExtensionAlive()) return;
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get(
+          ["dnd_newtab_focus", "dnd_session_milestones", "dnd_session_milestones_updated_at"],
+          (res) => {
+            if (!res) return;
+            const localAnchorUpdatedAt = Number(localStorage.getItem("dnd_primary_anchor_updated_at") || 0);
+            const extFocus = res.dnd_newtab_focus;
+            if (
+              extFocus &&
+              typeof extFocus === "object" &&
+              typeof extFocus.updatedAt === "number" &&
+              extFocus.updatedAt > localAnchorUpdatedAt
+            ) {
+              const nextText = extFocus.text || "";
+              const nextCompleted = Boolean(extFocus.completed);
+              try {
+                localStorage.setItem("dnd_primary_anchor", nextText);
+                localStorage.setItem("dnd_primary_anchor_completed", String(nextCompleted));
+                localStorage.setItem("dnd_primary_anchor_updated_at", String(extFocus.updatedAt));
+              } catch {}
+              window.postMessage(
+                {
+                  source: "dnd-extension",
+                  type: "DND_FOCUS_GOAL_UPDATED",
+                  focusGoal: {
+                    text: nextText,
+                    completed: nextCompleted,
+                    updatedAt: extFocus.updatedAt,
+                  },
+                },
+                window.location.origin
+              );
+            }
+
+            const localMsUpdatedAt = Number(localStorage.getItem("dnd_session_milestones_updated_at") || 0);
+            const extMsUpdatedAt = Number(res.dnd_session_milestones_updated_at || 0);
+            if (Array.isArray(res.dnd_session_milestones) && extMsUpdatedAt > localMsUpdatedAt) {
+              const firstActive =
+                res.dnd_session_milestones.find((m) => !m.completed)?.text ||
+                res.dnd_session_milestones[0]?.text ||
+                "";
+              try {
+                localStorage.setItem("dnd_session_milestones", JSON.stringify(res.dnd_session_milestones));
+                localStorage.setItem("dnd_session_milestones_updated_at", String(extMsUpdatedAt));
+                localStorage.setItem("dnd_session_intent", firstActive);
+              } catch {}
+              window.postMessage(
+                {
+                  source: "dnd-extension",
+                  type: "DND_MILESTONES_UPDATED",
+                  milestones: res.dnd_session_milestones,
+                  updatedAt: extMsUpdatedAt,
+                },
+                window.location.origin
+              );
+            }
+          }
+        );
+      }
+    } catch {}
+  };
+
+  syncPlatformSettingsToExtension();
+  pullFocusStateFromExtension();
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", pullFocusStateFromExtension, { once: true });
+  }
+
+  window.addEventListener("dnd-settings-updated", syncPlatformSettingsToExtension);
+  window.addEventListener("dnd-gamification-updated", syncPlatformSettingsToExtension);
+  window.addEventListener("dnd-sync-state-updated", syncPlatformSettingsToExtension);
+  window.addEventListener("dnd-shortcuts-updated", syncPlatformSettingsToExtension);
+  window.addEventListener("dnd-anchor-updated", syncPlatformSettingsToExtension);
+  window.addEventListener("dnd-milestones-updated", syncPlatformSettingsToExtension);
+
+  window.addEventListener("storage", (e) => {
+    if (
+      e.key === "dnd_user_settings" ||
+      e.key === "dnd-theme" ||
+      e.key === "dnd_gamification_v1" ||
+      e.key === "dnd_sync_profile" ||
+      e.key === "dnd_shortcuts" ||
+      e.key === "dnd-shortcuts-enabled" ||
+      e.key === "dnd_blocklist_endpoints" ||
+      e.key === "dnd_primary_anchor" ||
+      e.key === "dnd_primary_anchor_completed" ||
+      e.key === "dnd_primary_anchor_updated_at" ||
+      e.key === "dnd_session_milestones" ||
+      e.key === "dnd_session_milestones_updated_at"
+    ) {
+      syncPlatformSettingsToExtension();
+    }
+  });
+
+  // 4. Push extension session, focus goal & milestones changes back to web app
+  try {
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area !== "local" || isCleanedUp) return;
+        if (changes.dnd_session) {
+          window.postMessage(
+            {
+              source: "dnd-extension",
+              type: "DND_SESSION_UPDATED",
+              session: changes.dnd_session.newValue || null,
+            },
+            window.location.origin
+          );
+        }
+        if (changes.dnd_newtab_focus) {
+          const val = changes.dnd_newtab_focus.newValue;
+          window.postMessage(
+            {
+              source: "dnd-extension",
+              type: "DND_FOCUS_GOAL_UPDATED",
+              focusGoal: val
+                ? {
+                    text: val.text || "",
+                    completed: Boolean(val.completed),
+                    updatedAt: typeof val.updatedAt === "number" ? val.updatedAt : Date.now(),
+                  }
+                : { text: "", completed: false, updatedAt: Date.now() },
+            },
+            window.location.origin
+          );
+        }
+        if (changes.dnd_session_milestones) {
+          const nextMilestones = Array.isArray(changes.dnd_session_milestones.newValue)
+            ? changes.dnd_session_milestones.newValue
+            : [];
+          const nextUpdatedAt = changes.dnd_session_milestones_updated_at
+            ? Number(changes.dnd_session_milestones_updated_at.newValue || Date.now())
+            : Date.now();
+          window.postMessage(
+            {
+              source: "dnd-extension",
+              type: "DND_MILESTONES_UPDATED",
+              milestones: nextMilestones,
+              updatedAt: nextUpdatedAt,
+            },
+            window.location.origin
+          );
+        }
+        if (changes.dnd_platform_sync) {
+          const prevUser = changes.dnd_platform_sync.oldValue?.user;
+          const nextUser = changes.dnd_platform_sync.newValue?.user;
+          if (prevUser && !nextUser) {
+            window.postMessage(
+              {
+                source: "dnd-extension",
+                type: "DND_AUTH_LOGOUT",
+                clearLocalDevice: Boolean(changes.dnd_platform_sync.newValue?.clearLocalDevice),
+              },
+              window.location.origin
+            );
+          }
+        }
+      });
+    }
+  } catch {}
+
   console.log("[DND Extension] Content bridge active on", window.location.origin);
 })();

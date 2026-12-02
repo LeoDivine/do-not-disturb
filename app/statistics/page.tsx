@@ -8,6 +8,10 @@ import {
   getStoredSessions,
   clearStoredSessions,
   getSessionStats,
+  getDistractionFingerprint,
+  getEnergyToTaskMatching,
+  DistractionFingerprintData,
+  EnergyTaskBucket,
   SESSIONS_UPDATED_EVENT,
   SessionHistoryRecord,
   SessionStats,
@@ -18,6 +22,8 @@ import {
   DEFLECTIONS_UPDATED_EVENT,
 } from "../../lib/blocking/blocklist-store";
 import AchievementsSection from "../../components/gamification/achievements-section";
+import StreakDnaWidget from "../../components/gamification/streak-dna-widget";
+import WeeklyAttentionReport from "../../components/analytics/weekly-attention-report";
 
 export default function StatisticsPage() {
   const { isDark } = useTheme();
@@ -26,12 +32,19 @@ export default function StatisticsPage() {
   const [records, setRecords] = useState<SessionHistoryRecord[]>([]);
   const [stats, setStats] = useState<SessionStats>(EMPTY_SESSION_STATS);
   const [totalDeflections, setTotalDeflections] = useState<number>(0);
+  const [fingerprint, setFingerprint] = useState<DistractionFingerprintData | null>(null);
+  const [energyMatching, setEnergyMatching] = useState<{
+    buckets: EnergyTaskBucket[];
+    recommendation: string;
+  } | null>(null);
 
   useEffect(() => {
     const refresh = () => {
       setRecords(getStoredSessions());
       setStats(getSessionStats());
       setTotalDeflections(getTotalDeflections());
+      setFingerprint(getDistractionFingerprint());
+      setEnergyMatching(getEnergyToTaskMatching());
     };
 
     refresh();
@@ -531,6 +544,118 @@ export default function StatisticsPage() {
 
       {/* Gamification Achievements & Badges */}
       <AchievementsSection />
+
+      {/* Streak DNA & Weekly Attention Report */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <StreakDnaWidget
+          currentStreak={stats.currentStreak}
+          longestStreak={stats.longestStreak}
+          daysThisWeek={stats.daysThisWeek}
+        />
+        <WeeklyAttentionReport stats={stats} />
+      </div>
+
+      {/* Distraction Fingerprint & Energy-to-Task Matching */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Distraction Fingerprint */}
+        <div
+          className={`p-5 sm:p-6 rounded-2xl border transition-colors ${
+            isDark ? "bg-[#101620] border-[#1d2634] text-[#f1f5f9]" : "bg-white border-[#e2e8f0] text-[#0f172a] shadow-sm"
+          }`}
+        >
+          <span className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}>
+            WHAT DISTRACTS YOU MOST
+          </span>
+          <h2 className={`text-base font-bold tracking-tight mt-0.5 mb-3 ${isDark ? "text-white" : "text-[#0f172a]"}`}>
+            Your Top Distractions
+          </h2>
+
+          {!fingerprint || fingerprint.totalDeflectionsAnalyzed === 0 ? (
+            <p className={`text-xs ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}>
+              No distractions logged yet. As you stay focused, we&apos;ll show which sites and times tempt you most.
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3 text-xs">
+              <div className="flex items-center justify-between">
+                <span className={isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}>Most Tempting Hour</span>
+                <span className="font-bold" style={{ color: activeColor }}>
+                  {fingerprint.peakDistractionHour || "N/A"}
+                </span>
+              </div>
+              <div>
+                <div className={`text-[11px] font-semibold mb-1.5 ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}>
+                  Most Blocked Sites
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {fingerprint.topSites.map((s) => (
+                    <span
+                      key={s.domain}
+                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
+                        isDark ? "bg-[#0b0f17] border-[#1d2634]" : "bg-[#f8fafc] border-[#e2e8f0]"
+                      }`}
+                    >
+                      {s.domain} ({s.count})
+                    </span>
+                  ))}
+                </div>
+              </div>
+              {fingerprint.riskyTaskIntents.length > 0 && (
+                <div>
+                  <div className={`text-[11px] font-semibold mb-1 ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}>
+                    Tasks That Get Interrupted Most
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    {fingerprint.riskyTaskIntents.map((t) => (
+                      <div key={t.intent} className="flex justify-between text-[11px]">
+                        <span className="truncate max-w-[70%]">{t.intent}</span>
+                        <span className="font-mono text-amber-400">{t.avgDeflections} avg blocks</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Energy-to-Task Matching */}
+        <div
+          className={`p-5 sm:p-6 rounded-2xl border transition-colors ${
+            isDark ? "bg-[#101620] border-[#1d2634] text-[#f1f5f9]" : "bg-white border-[#e2e8f0] text-[#0f172a] shadow-sm"
+          }`}
+        >
+          <span className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}>
+            BEST TIMES FOR YOUR WORK
+          </span>
+          <h2 className={`text-base font-bold tracking-tight mt-0.5 mb-2 ${isDark ? "text-white" : "text-[#0f172a]"}`}>
+            When You Focus Best
+          </h2>
+          <p className={`text-xs mb-4 ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}>
+            {energyMatching?.recommendation || "Log sessions to match your energy peaks."}
+          </p>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            {(energyMatching?.buckets || []).map((b) => (
+              <div
+                key={b.period}
+                className={`p-3 rounded-xl border text-xs ${
+                  isDark ? "bg-[#0b0f17] border-[#1d2634]" : "bg-[#f8fafc] border-[#e2e8f0]"
+                }`}
+              >
+                <div className={`text-[10px] font-semibold ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}>
+                  {b.period.split(" ")[0]}
+                </div>
+                <div className="text-sm font-bold mt-0.5" style={{ color: b.sessions > 0 ? activeColor : undefined }}>
+                  {b.sessions > 0 ? `${b.completionRate}% done` : "No data"}
+                </div>
+                <div className="text-[10px] truncate opacity-75 mt-0.5">
+                  Best: {b.topTask}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
 
       {/* Bottom Section: Telemetry Log & Intercept History */}
       <div className={`p-4 sm:p-6 md:p-7 rounded-2xl border transition-colors ${

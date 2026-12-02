@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import Link from "next/link";
 import { useTheme } from "../../context/theme-context";
 import { useTimer } from "../../context/timer-context";
 import {
@@ -1164,12 +1163,9 @@ export default function SpotifyFocusPlayer({
                   {spotifyUser.displayName}
                 </span>
               ) : (
-                <Link
-                  href="/connected-apps"
-                  className="text-[11px] text-[#64748b] dark:text-[#7e8c9f] hover:underline shrink-0"
-                >
+                <span className="text-[11px] text-[#64748b] dark:text-[#7e8c9f] shrink-0">
                   Starter playlist
-                </Link>
+                </span>
               )}
             </div>
             <p className="text-[10.5px] text-[#64748b] dark:text-[#7e8c9f] truncate">
@@ -1232,16 +1228,6 @@ export default function SpotifyFocusPlayer({
                 ? "Your playlists & starter picks"
                 : "Starter focus playlists"}
             </span>
-            {!connected && (
-              <Link
-                href="/connected-apps"
-                className="text-[11px] font-medium hover:underline flex items-center gap-1"
-                style={{ color: activeColor }}
-              >
-                <span>Use your own Spotify</span>
-                <span>→</span>
-              </Link>
-            )}
           </div>
 
           {isLoadingPlaylists ? (

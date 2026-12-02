@@ -183,8 +183,77 @@ function BlockedContent() {
     incrementDeflection(blockedSite);
   }, [blockedSite]);
 
-  // State to track manual user redirect action
+  // State to track manual user redirect action & Intent-Based Blocking
   const [isRedirecting, setIsRedirecting] = useState<boolean>(false);
+  const [showIntentPrompt, setShowIntentPrompt] = useState<boolean>(false);
+  const [intentReason, setIntentReason] = useState<string>("");
+  const [intentFeedback, setIntentFeedback] = useState<string | null>(null);
+
+  const DEFAULT_VALID_REASONS = [
+    "research",
+    "documentation",
+    "docs",
+    "work",
+    "debug",
+    "debugging",
+    "tutorial",
+    "reference",
+    "learning",
+    "study",
+  ];
+
+  const getValidIntentReasons = (): string[] => {
+    if (typeof window === "undefined") return DEFAULT_VALID_REASONS;
+    try {
+      const raw = localStorage.getItem("dnd_intent_whitelist_reasons");
+      if (!raw) return DEFAULT_VALID_REASONS;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0
+        ? parsed.map((r) => String(r).toLowerCase().trim()).filter(Boolean)
+        : DEFAULT_VALID_REASONS;
+    } catch {
+      return DEFAULT_VALID_REASONS;
+    }
+  };
+
+  const handleIntentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!blockedSite || isRedirecting) return;
+
+    const cleanInput = intentReason.trim().toLowerCase();
+    if (cleanInput.length < 3) {
+      setIntentFeedback("Please describe why you need to visit this site.");
+      return;
+    }
+
+    const validReasons = getValidIntentReasons();
+    const matchedKeyword = validReasons.find((kw) => cleanInput.includes(kw));
+
+    if (!matchedKeyword) {
+      setIntentFeedback(
+        `That doesn't match your allowed work reasons (like ${validReasons.slice(0, 4).join(", ")}). Let's stay focused!`
+      );
+      return;
+    }
+
+    setIntentFeedback(null);
+    setIsRedirecting(true);
+    const domain = blockedSite.replace(/^https?:\/\//i, "").replace(/^www\./i, "").split("/")[0];
+
+    try {
+      await Promise.race([
+        extensionClient.allowIntentPass(domain, intentReason.trim(), 10),
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ]);
+    } catch {}
+
+    const destination = getDestinationUrl(blockedSite);
+    if (destination && !destination.includes("/blocked")) {
+      setTimeout(() => {
+        window.location.replace(destination);
+      }, 150);
+    }
+  };
 
   const handleProceed = async () => {
     if (!blockedSite || isRedirecting) return;
@@ -550,6 +619,23 @@ function BlockedContent() {
 
           {blockedSite && (
             <button
+              onClick={() => {
+                setShowIntentPrompt((prev) => !prev);
+                setIntentFeedback(null);
+              }}
+              disabled={isRedirecting}
+              className={`flex-shrink-0 px-4 sm:px-5 py-2.5 sm:py-3 rounded-full text-xs font-medium tracking-wide transition-all border backdrop-blur-md cursor-pointer ${
+                isDark
+                  ? "bg-white/5 border-white/10 text-white/80 hover:text-white hover:bg-white/10"
+                  : "bg-black/5 border-black/10 text-slate-700 hover:text-black hover:bg-black/10"
+              }`}
+            >
+              Need this for work?
+            </button>
+          )}
+
+          {blockedSite && (
+            <button
               onClick={handleProceed}
               disabled={isRedirecting}
               className={`flex-shrink-0 px-4 sm:px-5 py-2.5 sm:py-3 rounded-full text-xs font-medium tracking-wide transition-all border backdrop-blur-md cursor-pointer ${
@@ -573,6 +659,51 @@ function BlockedContent() {
             Manage List
           </Link>
         </div>
+
+        {/* Intent-Based Blocking Reason Prompt */}
+        {showIntentPrompt && blockedSite && (
+          <form
+            onSubmit={handleIntentSubmit}
+            className={`mt-4 w-full max-w-md rounded-2xl border p-4 backdrop-blur-md text-left transition-all ${
+              isDark
+                ? "bg-[#101620]/90 border-white/15 text-slate-100"
+                : "bg-white/90 border-slate-200 text-slate-900 shadow-lg"
+            }`}
+          >
+            <label className="block text-[11px] font-semibold uppercase tracking-wider mb-1.5 opacity-80">
+              What brings you to {cleanDomain}? (Unlocks for 10 mins if work-related)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={intentReason}
+                onChange={(e) => setIntentReason(e.target.value)}
+                placeholder="e.g., Looking up docs for my project..."
+                className={`flex-1 px-3 py-2 rounded-lg text-xs border focus:outline-none ${
+                  isDark
+                    ? "bg-[#0b0f17] border-white/15 text-white placeholder:text-slate-500"
+                    : "bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400"
+                }`}
+              />
+              <button
+                type="submit"
+                disabled={isRedirecting}
+                className="px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90"
+                style={{
+                  backgroundColor: activeColor,
+                  color: isDark && mode === "focus" ? "#00201d" : "#ffffff",
+                }}
+              >
+                Let me in
+              </button>
+            </div>
+            {intentFeedback && (
+              <p className="text-[11px] text-amber-400 mt-2 leading-snug">
+                {intentFeedback}
+              </p>
+            )}
+          </form>
+        )}
 
         {/* Discreet Keyboard Shortcut Hint */}
         <span

@@ -59,7 +59,11 @@ export async function fetchCloudSyncPayload(userId: string): Promise<SyncPayload
   const shortcutsEnabledShortcut = shortcuts.find((s) => s.actionType === "__shortcuts_enabled__");
   const primaryAnchorShortcut = shortcuts.find((s) => s.actionType === "__primary_anchor__");
   const sessionIntentShortcut = shortcuts.find((s) => s.actionType === "__session_intent__");
+  const sessionMilestonesShortcut = shortcuts.find((s) => s.actionType === "__session_milestones__");
   const spotifyPrefsShortcut = shortcuts.find((s) => s.actionType === "__spotify_prefs__");
+  const adaptiveIntervalsShortcut = shortcuts.find((s) => s.actionType === "__adaptive_intervals__");
+  const intentWhitelistShortcut = shortcuts.find((s) => s.actionType === "__intent_whitelist__");
+  const stakeVaultShortcut = shortcuts.find((s) => s.actionType === "__stake_vault__");
   const normalShortcuts = shortcuts.filter(
     (s) => !s.actionType.startsWith("__")
   );
@@ -68,6 +72,21 @@ export async function fetchCloudSyncPayload(userId: string): Promise<SyncPayload
   if (spotifyPrefsShortcut?.keys?.[0]) {
     try {
       parsedSpotifyPrefs = JSON.parse(spotifyPrefsShortcut.keys[0]);
+    } catch {}
+  }
+
+  let parsedIntentWhitelist: string[] | undefined = undefined;
+  if (intentWhitelistShortcut?.keys?.[0]) {
+    try {
+      const parsed = JSON.parse(intentWhitelistShortcut.keys[0]);
+      if (Array.isArray(parsed)) parsedIntentWhitelist = parsed;
+    } catch {}
+  }
+
+  let parsedStakeVault: SyncPayload["stakeVault"] = undefined;
+  if (stakeVaultShortcut?.keys?.[0]) {
+    try {
+      parsedStakeVault = JSON.parse(stakeVaultShortcut.keys[0]);
     } catch {}
   }
 
@@ -96,7 +115,8 @@ export async function fetchCloudSyncPayload(userId: string): Promise<SyncPayload
           autoStartBreaks: dbUser.settings.autoStartBreaks,
           autoStartFocus: dbUser.settings.autoStartFocus,
           strictBlocking: dbUser.settings.strictBlocking,
-          lockSettingsDuringFocus: (dbUser.settings as any).lockSettingsDuringFocus ?? false,
+          lockSettingsDuringFocus: (dbUser.settings as any).lockSettingsDuringFocus ?? true,
+          adaptiveIntervals: adaptiveIntervalsShortcut ? adaptiveIntervalsShortcut.keys?.[0] === "true" : false,
           acousticPreset: dbUser.settings.acousticPreset,
           bgAmbienceVolume: dbUser.settings.bgAmbienceVolume,
           completionChime: dbUser.settings.completionChime,
@@ -158,9 +178,21 @@ export async function fetchCloudSyncPayload(userId: string): Promise<SyncPayload
       : undefined,
     primaryAnchor: primaryAnchorShortcut?.keys?.[0] || latestWithGoal?.goal || undefined,
     sessionIntent: sessionIntentShortcut?.keys?.[0] || latestWithGoal?.intent || undefined,
+    milestones: (() => {
+      try {
+        const raw = sessionMilestonesShortcut?.keys?.[0];
+        if (!raw) return undefined;
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    })(),
     visualMode: visualModeShortcut?.keys?.[0] || undefined,
     shortcutsEnabled: shortcutsEnabledShortcut ? shortcutsEnabledShortcut.keys?.[0] === "true" : undefined,
     spotifyPrefs: parsedSpotifyPrefs,
+    intentWhitelist: parsedIntentWhitelist,
+    stakeVault: parsedStakeVault,
     deflectionLogs: Array.isArray(rawDeflections)
       ? rawDeflections.map((d) => ({
           id: d.id,
@@ -315,7 +347,7 @@ export async function POST(req: NextRequest) {
           autoStartBreaks: body.settings.autoStartBreaks ?? true,
           autoStartFocus: body.settings.autoStartFocus ?? false,
           strictBlocking: body.settings.strictBlocking ?? "STRICT",
-          lockSettingsDuringFocus: body.settings.lockSettingsDuringFocus ?? false,
+          lockSettingsDuringFocus: body.settings.lockSettingsDuringFocus ?? true,
           acousticPreset: body.settings.acousticPreset ?? "rain",
           bgAmbienceVolume: body.settings.bgAmbienceVolume ?? 65,
           completionChime: body.settings.completionChime ?? true,
@@ -661,6 +693,90 @@ export async function POST(req: NextRequest) {
           },
           update: {
             keys: [body.sessionIntent.trim()],
+          },
+        })
+      );
+    }
+
+    if (Array.isArray(body.milestones)) {
+      metaOps.push(
+        prisma.userShortcut.upsert({
+          where: {
+            userId_actionType: {
+              userId: user.id,
+              actionType: "__session_milestones__",
+            },
+          },
+          create: {
+            userId: user.id,
+            actionType: "__session_milestones__",
+            keys: [JSON.stringify(body.milestones)],
+          },
+          update: {
+            keys: [JSON.stringify(body.milestones)],
+          },
+        })
+      );
+    }
+
+    if (typeof body.settings?.adaptiveIntervals === "boolean") {
+      metaOps.push(
+        prisma.userShortcut.upsert({
+          where: {
+            userId_actionType: {
+              userId: user.id,
+              actionType: "__adaptive_intervals__",
+            },
+          },
+          create: {
+            userId: user.id,
+            actionType: "__adaptive_intervals__",
+            keys: [String(body.settings.adaptiveIntervals)],
+          },
+          update: {
+            keys: [String(body.settings.adaptiveIntervals)],
+          },
+        })
+      );
+    }
+
+    if (Array.isArray(body.intentWhitelist)) {
+      metaOps.push(
+        prisma.userShortcut.upsert({
+          where: {
+            userId_actionType: {
+              userId: user.id,
+              actionType: "__intent_whitelist__",
+            },
+          },
+          create: {
+            userId: user.id,
+            actionType: "__intent_whitelist__",
+            keys: [JSON.stringify(body.intentWhitelist)],
+          },
+          update: {
+            keys: [JSON.stringify(body.intentWhitelist)],
+          },
+        })
+      );
+    }
+
+    if (body.stakeVault && typeof body.stakeVault === "object") {
+      metaOps.push(
+        prisma.userShortcut.upsert({
+          where: {
+            userId_actionType: {
+              userId: user.id,
+              actionType: "__stake_vault__",
+            },
+          },
+          create: {
+            userId: user.id,
+            actionType: "__stake_vault__",
+            keys: [JSON.stringify(body.stakeVault)],
+          },
+          update: {
+            keys: [JSON.stringify(body.stakeVault)],
           },
         })
       );

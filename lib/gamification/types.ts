@@ -52,3 +52,14 @@ export interface UserGamificationState {
   lastActiveDate: string | null;
   version: number;
 }
+
+export interface StakeVaultState {
+  activeStakeXp: number;
+  totalStakeWon: number;
+  totalStakeLost: number;
+  lastOutcome?: {
+    won: boolean;
+    amount: number;
+    timestamp: number;
+  } | null;
+}

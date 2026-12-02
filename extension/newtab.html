@@ -1,0 +1,2249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>New Tab — Do Not Disturb</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: rgba(18, 24, 34, 0.72);
+      --surface-hover: rgba(26, 34, 48, 0.85);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+      --primary: #64ffda;
+      --primary-dim: rgba(100, 255, 218, 0.12);
+      --primary-border: rgba(100, 255, 218, 0.28);
+      --break-accent: #38bdf8;
+      --break-dim: rgba(56, 189, 248, 0.12);
+      --long-break-accent: #fb923c;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) {
+      --bg: #f8fafc;
+      --surface: rgba(255, 255, 255, 0.85);
+      --surface-hover: rgba(241, 245, 249, 0.95);
+      --border: rgba(15, 23, 42, 0.1);
+      --border-strong: rgba(15, 23, 42, 0.2);
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-dim: #64748b;
+      --primary: #0f766e;
+      --primary-dim: rgba(15, 118, 110, 0.1);
+      --primary-border: rgba(15, 118, 110, 0.3);
+      --break-accent: #0284c7;
+      --long-break-accent: #ea580c;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .bg-canvas {
+      background:
+        radial-gradient(ellipse 75% 55% at 50% 0%, rgba(15, 118, 110, 0.08) 0%, transparent 70%),
+        radial-gradient(ellipse 60% 50% at 85% 100%, rgba(2, 132, 199, 0.06) 0%, transparent 70%),
+        #f8fafc;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .clock,
+    body[data-theme="light"]:not(.has-scenery) .date-line,
+    body[data-theme="light"]:not(.has-scenery) .classical-digits,
+    body[data-theme="light"]:not(.has-scenery) .focus-text {
+      color: #0f172a;
+      text-shadow: none;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .greeting,
+    body[data-theme="light"]:not(.has-scenery) .quote-text {
+      color: #334155;
+      text-shadow: none;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .focus-input {
+      color: #0f172a;
+      border-bottom-color: rgba(15, 23, 42, 0.22);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .start-focus-btn {
+      color: #ffffff;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .left-rail {
+      background: rgba(255, 255, 255, 0.78);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .timer-ctrl-btn {
+      color: #0f172a;
+      background: rgba(15, 23, 42, 0.05);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .milestones-card,
+    body[data-theme="light"]:not(.has-scenery) .milestones-popover {
+      background: rgba(255, 255, 255, 0.94);
+      border-color: rgba(15, 23, 42, 0.14);
+      box-shadow: 0 12px 32px rgba(15, 23, 42, 0.12);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .milestone-text,
+    body[data-theme="light"]:not(.has-scenery) .milestone-input {
+      color: #0f172a;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .milestone-checkbox {
+      border-color: rgba(15, 23, 42, 0.28);
+      color: #ffffff;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+    }
+
+    body {
+      min-height: 100vh;
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-x: hidden;
+      overflow-y: auto;
+      position: relative;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Ambient Background Layer */
+    .bg-canvas {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 75% 55% at 50% 0%, rgba(100, 255, 218, 0.06) 0%, transparent 70%),
+        radial-gradient(ellipse 60% 50% at 85% 100%, rgba(56, 189, 248, 0.05) 0%, transparent 70%),
+        #0b0f17;
+    }
+
+    .bg-photo {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background-size: cover;
+      background-position: center;
+      opacity: 0;
+      transform: scale(1.03);
+      transition: opacity 1200ms cubic-bezier(0.4, 0, 0.2, 1), transform 8000ms ease-out;
+      pointer-events: none;
+    }
+
+    .bg-photo.visible {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .bg-scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      opacity: 0;
+      background: linear-gradient(
+        to bottom,
+        rgba(11, 15, 23, 0.55) 0%,
+        rgba(11, 15, 23, 0.42) 45%,
+        rgba(11, 15, 23, 0.72) 100%
+      );
+      transition: opacity 800ms ease;
+    }
+
+    .bg-scrim.visible {
+      opacity: 1;
+    }
+
+    /* Layout Shell */
+    header, main, footer {
+      position: relative;
+      z-index: 10;
+      width: 100%;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 24px 32px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.04em;
+      opacity: 0.8;
+      transition: opacity 0.2s ease;
+    }
+
+    .brand:hover {
+      opacity: 1;
+    }
+
+    .brand-logo {
+      height: 22px;
+      width: auto;
+      display: block;
+    }
+
+    /* Live Focus Session Pill */
+    .session-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 9999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      text-decoration: none;
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 500;
+      transition: all 0.2s ease;
+      cursor: pointer;
+    }
+
+    .session-pill:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      transform: translateY(-1px);
+    }
+
+    .session-pill.active {
+      border-color: var(--primary-border);
+      background: rgba(12, 24, 30, 0.78);
+    }
+
+    .session-pill.break {
+      border-color: rgba(56, 189, 248, 0.3);
+    }
+
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      flex-shrink: 0;
+    }
+
+    .session-pill.active .pill-dot {
+      background: var(--primary);
+      box-shadow: 0 0 8px rgba(100, 255, 218, 0.6);
+    }
+
+    .session-pill.break .pill-dot {
+      background: var(--break-accent);
+      box-shadow: 0 0 8px rgba(56, 189, 248, 0.6);
+    }
+
+    .pill-timer {
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--primary);
+    }
+
+    .session-pill.break .pill-timer {
+      color: var(--break-accent);
+    }
+
+    .pill-label {
+      color: var(--text-muted);
+    }
+
+    /* Main Centerpiece */
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 0 24px 32px;
+      max-width: 720px;
+      margin: 0 auto;
+    }
+
+    .date-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #ffffff;
+      margin-bottom: 10px;
+      opacity: 0.95;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    }
+
+    .clock {
+      font-size: clamp(64px, 11vw, 118px);
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      text-shadow: 0 4px 28px rgba(0, 0, 0, 0.35);
+      user-select: none;
+    }
+
+    .greeting {
+      margin-top: 14px;
+      font-size: clamp(20px, 3vw, 30px);
+      font-weight: 400;
+      color: rgba(241, 245, 249, 0.92);
+      letter-spacing: -0.01em;
+      text-shadow: 0 2px 16px rgba(0, 0, 0, 0.3);
+    }
+
+    .greeting-name {
+      display: inline-block;
+      border-bottom: 1px dashed transparent;
+      cursor: pointer;
+      transition: border-color 0.2s ease, color 0.2s ease;
+    }
+
+    .greeting-name:hover {
+      border-bottom-color: rgba(255, 255, 255, 0.4);
+      color: #ffffff;
+    }
+
+    .name-inline-input {
+      background: transparent;
+      border: none;
+      border-bottom: 1.5px solid var(--primary);
+      color: #ffffff;
+      font: inherit;
+      width: 160px;
+      text-align: center;
+      outline: none;
+      padding: 0 4px;
+    }
+
+    /* Main Focus Section */
+    .focus-block {
+      margin-top: 44px;
+      width: 100%;
+      max-width: 520px;
+      min-height: 76px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .focus-prompt-label {
+      font-size: 16px;
+      font-weight: 400;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+
+    .focus-input {
+      width: 100%;
+      background: transparent;
+      border: none;
+      border-bottom: 1.5px solid rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      font-size: 22px;
+      font-weight: 400;
+      text-align: center;
+      padding: 8px 12px;
+      outline: none;
+      transition: border-color 0.2s ease;
+    }
+
+    .focus-input::placeholder {
+      color: rgba(148, 163, 184, 0.45);
+    }
+
+    .focus-input:focus {
+      border-bottom-color: var(--primary);
+    }
+
+    .focus-active-wrap {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .focus-active-wrap.visible {
+      display: flex;
+    }
+
+    .focus-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--primary);
+      opacity: 0.9;
+    }
+
+    .focus-item-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 14px;
+      border-radius: 12px;
+      transition: background 0.2s ease;
+    }
+
+    .focus-item-row:hover {
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .focus-checkbox {
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      border: 1.5px solid rgba(255, 255, 255, 0.35);
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: #0b0f17;
+      transition: all 0.2s ease;
+      flex-shrink: 0;
+    }
+
+    .focus-checkbox:hover {
+      border-color: var(--primary);
+    }
+
+    .focus-checkbox.checked {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .focus-text {
+      font-size: 22px;
+      font-weight: 500;
+      color: #ffffff;
+      line-height: 1.35;
+      transition: opacity 0.2s ease, text-decoration-color 0.2s ease;
+    }
+
+    .focus-text.completed {
+      text-decoration: line-through;
+      opacity: 0.52;
+    }
+
+    .focus-clear-btn {
+      opacity: 0;
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 4px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.2s ease, color 0.2s ease, background 0.2s ease;
+    }
+
+    .focus-item-row:hover .focus-clear-btn {
+      opacity: 1;
+    }
+
+    .focus-clear-btn:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .focus-text {
+      cursor: text;
+    }
+
+    .focus-inline-input {
+      background: transparent;
+      border: none;
+      border-bottom: 1.5px solid var(--primary);
+      color: #ffffff;
+      font-size: 22px;
+      font-weight: 500;
+      text-align: center;
+      padding: 2px 8px;
+      outline: none;
+      min-width: 240px;
+      max-width: 440px;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .focus-inline-input {
+      color: #0f172a;
+    }
+
+    /* Session Milestones Section */
+    .milestones-block {
+      position: relative;
+      margin-top: 18px;
+      width: 100%;
+      max-width: 460px;
+    }
+
+    .milestones-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 14px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      text-align: left;
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+
+    .milestones-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .milestones-header-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .milestones-expand-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      padding: 3px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.2s ease, color 0.15s ease, background 0.15s ease;
+    }
+
+    .milestones-expand-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .milestones-expand-btn.expanded svg {
+      transform: rotate(180deg);
+    }
+
+    .milestone-preview-row {
+      display: none;
+      align-items: center;
+      gap: 9px;
+      margin-top: 8px;
+      padding: 4px 6px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.03);
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .milestone-preview-row.visible {
+      display: flex;
+    }
+
+    .milestone-preview-row:hover {
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .milestone-preview-label {
+      flex: 1;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .milestone-preview-label.done {
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
+    .milestones-popover {
+      display: none;
+      position: absolute;
+      top: calc(100% + 8px);
+      left: 0;
+      right: 0;
+      z-index: 35;
+      background: rgba(15, 21, 31, 0.96);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 10px 12px;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5);
+      text-align: left;
+    }
+
+    .milestones-popover.open {
+      display: block;
+    }
+
+    .milestones-title-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .milestones-title-wrap svg {
+      color: var(--primary);
+      flex-shrink: 0;
+    }
+
+    .milestones-count {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-muted);
+    }
+
+    .milestones-toggle-btn {
+      background: transparent;
+      border: none;
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 6px;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+
+    .milestones-toggle-btn:hover {
+      background: var(--primary-dim);
+    }
+
+    .milestone-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 200px;
+      overflow-y: auto;
+    }
+
+    .milestone-item {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 4px 6px;
+      border-radius: 8px;
+      transition: background 0.15s ease;
+    }
+
+    .milestone-item:hover {
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .milestone-checkbox {
+      width: 15px;
+      height: 15px;
+      border-radius: 4px;
+      border: 1.5px solid rgba(255, 255, 255, 0.32);
+      background: transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      color: #0b0f17;
+      flex-shrink: 0;
+      transition: all 0.15s ease;
+    }
+
+    .milestone-checkbox:hover {
+      border-color: var(--primary);
+    }
+
+    .milestone-checkbox.checked {
+      background: var(--primary);
+      border-color: var(--primary);
+    }
+
+    .milestone-text {
+      flex: 1;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: text;
+    }
+
+    .milestone-text.completed {
+      text-decoration: line-through;
+      opacity: 0.5;
+    }
+
+    .milestone-remove-btn {
+      opacity: 0;
+      background: transparent;
+      border: none;
+      color: var(--text-dim);
+      cursor: pointer;
+      padding: 2px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity 0.15s ease, color 0.15s ease;
+    }
+
+    .milestone-item:hover .milestone-remove-btn,
+    .milestone-remove-btn:focus-visible {
+      opacity: 1;
+    }
+
+    .milestone-remove-btn:hover {
+      color: #f87171;
+    }
+
+    .milestone-add-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+
+    .milestone-add-row.no-border {
+      margin-top: 0;
+      padding-top: 0;
+      border-top: none;
+    }
+
+    .milestone-input {
+      flex: 1;
+      background: transparent;
+      border: none;
+      border-bottom: 1px solid var(--border-strong);
+      color: var(--text);
+      font-size: 12.5px;
+      padding: 4px 2px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .milestone-input:focus {
+      border-bottom-color: var(--primary);
+    }
+
+    .milestone-input::placeholder {
+      color: var(--text-dim);
+    }
+
+    .milestone-add-btn {
+      background: var(--primary-dim);
+      border: 1px solid var(--primary-border);
+      color: var(--primary);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+
+    .milestone-add-btn:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+
+    /* Focus Timer Controls */
+    .focus-timer-panel {
+      margin-top: 28px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .timer-idle-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .start-focus-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 20px;
+      border-radius: 9999px;
+      border: none;
+      background: var(--primary);
+      color: #05201c;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.18s ease;
+    }
+
+    .start-focus-duration {
+      font-size: 11px;
+      font-weight: 700;
+      opacity: 0.72;
+      padding-left: 6px;
+      border-left: 1px solid currentColor;
+    }
+
+    .start-focus-btn:hover {
+      background: #7effe3;
+      box-shadow: 0 0 18px rgba(100, 255, 218, 0.35);
+      transform: translateY(-1px);
+    }
+
+    .start-focus-btn:active {
+      transform: scale(0.98);
+    }
+
+    .timer-active-card {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .timer-active-card.visible {
+      display: flex;
+    }
+
+    /* Animated Centerpiece Stage (Time <-> Classical Timer) */
+    .centerpiece-stage {
+      display: grid;
+      place-items: center;
+      min-height: 248px;
+      width: 100%;
+    }
+
+    .idle-clock-wrap,
+    .classical-timer-wrap {
+      grid-area: 1 / 1;
+      transition:
+        opacity 420ms cubic-bezier(0.16, 1, 0.3, 1),
+        transform 480ms cubic-bezier(0.16, 1, 0.3, 1),
+        filter 360ms ease;
+      will-change: opacity, transform, filter;
+    }
+
+    .idle-clock-wrap {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+      filter: blur(0px);
+    }
+
+    .idle-clock-wrap.is-hidden {
+      opacity: 0;
+      transform: scale(0.92) translateY(-10px);
+      filter: blur(6px);
+      pointer-events: none;
+    }
+
+    /* Classical Timer Centerpiece (replaces date & clock when running/paused) */
+    .classical-timer-wrap {
+      display: flex;
+      position: relative;
+      width: 248px;
+      height: 248px;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transform: scale(0.88) translateY(12px);
+      filter: blur(6px);
+      pointer-events: none;
+    }
+
+    .classical-timer-wrap.visible {
+      opacity: 1;
+      transform: scale(1) translateY(0);
+      filter: blur(0px);
+      pointer-events: auto;
+    }
+
+    .classical-ring-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+    }
+
+    .classical-ring-track {
+      fill: none;
+      stroke: rgba(255, 255, 255, 0.09);
+      stroke-width: 5;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .classical-ring-track {
+      stroke: rgba(15, 23, 42, 0.1);
+    }
+
+    .classical-ring-progress {
+      fill: none;
+      stroke: var(--primary);
+      stroke-width: 5;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.7s cubic-bezier(0.16, 1, 0.3, 1), stroke 0.3s ease;
+    }
+
+    .classical-timer-wrap.shortBreak .classical-ring-progress {
+      stroke: var(--break-accent);
+    }
+
+    .classical-timer-wrap.longBreak .classical-ring-progress {
+      stroke: var(--long-break-accent);
+    }
+
+    .classical-timer-inner {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      user-select: none;
+    }
+
+    .classical-mode-badge {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      color: var(--primary);
+      margin-bottom: 4px;
+    }
+
+    .classical-timer-wrap.shortBreak .classical-mode-badge {
+      color: var(--break-accent);
+    }
+
+    .classical-timer-wrap.longBreak .classical-mode-badge {
+      color: var(--long-break-accent);
+    }
+
+    .classical-digits {
+      font-size: 58px;
+      font-weight: 800;
+      line-height: 1.05;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+      text-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
+    }
+
+    .classical-cycle {
+      margin-top: 8px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .timer-active-controls-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 10px 6px 14px;
+      border-radius: 9999px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .timer-active-top {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .timer-active-digits {
+      font-size: 24px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+      color: var(--primary);
+    }
+
+    .timer-active-card.break .timer-active-digits {
+      color: var(--break-accent);
+    }
+
+    .timer-active-meta {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      text-align: left;
+    }
+
+    .timer-active-mode {
+      font-size: 12px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+
+    .timer-active-shield {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .timer-active-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .timer-ctrl-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 9999px;
+      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.05);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.18s ease, border-color 0.18s ease;
+    }
+
+    .timer-ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+    }
+
+    .timer-ctrl-btn.stop:hover {
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+    }
+
+    .timer-progress-track {
+      width: 100%;
+      height: 3px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+    }
+
+    .timer-progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--primary);
+      border-radius: 9999px;
+      transition: width 0.5s ease;
+    }
+
+    .timer-active-card.break .timer-progress-fill {
+      background: var(--break-accent);
+    }
+
+    .shield-hint {
+      font-size: 11px;
+      color: var(--text-muted);
+      opacity: 0.8;
+    }
+
+    /* Footer */
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 20px 32px 24px;
+      gap: 20px;
+    }
+
+    .footer-left, .footer-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 140px;
+    }
+
+    .footer-right {
+      justify-content: flex-end;
+    }
+
+    .icon-btn {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .icon-btn:hover, .icon-btn.active {
+      color: #ffffff;
+      background: var(--surface);
+      border-color: var(--border);
+    }
+
+    .quote-wrap {
+      flex: 1;
+      text-align: center;
+      max-width: 560px;
+      margin: 0 auto;
+      cursor: pointer;
+      opacity: 0.78;
+      transition: opacity 0.2s ease;
+    }
+
+    .quote-wrap:hover {
+      opacity: 1;
+    }
+
+    .quote-wrap.hidden {
+      visibility: hidden;
+      pointer-events: none;
+    }
+
+    .quote-text {
+      font-size: 13px;
+      font-style: italic;
+      color: rgba(241, 245, 249, 0.85);
+      line-height: 1.5;
+    }
+
+    .quote-author {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .footer-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-muted);
+      text-decoration: none;
+      padding: 6px 10px;
+      border-radius: 8px;
+      transition: color 0.2s ease, background 0.2s ease;
+    }
+
+    .footer-link:hover {
+      color: #ffffff;
+      background: var(--surface);
+    }
+
+    /* Settings Popover */
+    .settings-popover {
+      position: fixed;
+      left: 32px;
+      bottom: 68px;
+      width: 280px;
+      background: rgba(15, 21, 31, 0.94);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 16px;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+      z-index: 30;
+      display: none;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .settings-popover.open {
+      display: flex;
+    }
+
+    .settings-title {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+    }
+
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .setting-input {
+      width: 130px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 5px 9px;
+      color: #ffffff;
+      font-size: 12px;
+      outline: none;
+    }
+
+    .setting-input:focus {
+      border-color: var(--primary);
+    }
+
+    /* Toggle Switch */
+    .switch {
+      position: relative;
+      width: 36px;
+      height: 20px;
+      flex-shrink: 0;
+    }
+
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      cursor: pointer;
+      background: rgba(255, 255, 255, 0.14);
+      border-radius: 9999px;
+      transition: background 0.2s ease;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      left: 3px;
+      bottom: 3px;
+      background: #ffffff;
+      border-radius: 50%;
+      transition: transform 0.2s ease;
+    }
+
+    .switch input:checked + .slider {
+      background: var(--primary);
+    }
+
+    .switch input:checked + .slider::before {
+      transform: translateX(16px);
+      background: #0b0f17;
+    }
+
+    /* Left Vertical Redirect Rail */
+    .left-rail {
+      position: fixed;
+      left: 28px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px;
+      border-radius: 14px;
+      background: rgba(18, 24, 34, 0.55);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .rail-link {
+      position: relative;
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-muted);
+      text-decoration: none;
+      transition: color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+    }
+
+    .rail-link:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.08);
+      transform: translateX(2px);
+    }
+
+    .rail-link::after {
+      content: attr(data-label);
+      position: absolute;
+      left: calc(100% + 12px);
+      top: 50%;
+      transform: translateY(-50%) translateX(-4px);
+      padding: 5px 10px;
+      border-radius: 8px;
+      background: rgba(15, 21, 31, 0.94);
+      border: 1px solid var(--border-strong);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.15s ease, transform 0.15s ease;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
+    }
+
+    .rail-link:hover::after {
+      opacity: 1;
+      transform: translateY(-50%) translateX(0);
+    }
+
+    @media (max-width: 760px) {
+      .left-rail {
+        display: none;
+      }
+    }
+
+    /* Right Status Rail (User, Level, Sync) */
+    .right-rail {
+      position: fixed;
+      right: 28px;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 20;
+      width: 196px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      border-radius: 16px;
+      background: rgba(18, 24, 34, 0.55);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .right-rail {
+      background: rgba(255, 255, 255, 0.78);
+    }
+
+    .signed-in-view {
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .signed-in-view.visible {
+      display: flex;
+    }
+
+    .user-avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--primary);
+      color: #05201c;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .user-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .user-meta {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+    }
+
+    .user-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .rail-icon-btn {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .rail-icon-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.12);
+      border-color: var(--border-strong);
+    }
+
+    .rail-icon-btn.cloud {
+      color: var(--primary);
+      background: var(--primary-dim);
+      border-color: var(--primary-border);
+    }
+
+    .rail-icon-btn.syncing svg {
+      animation: dnd-spin 0.9s linear infinite;
+    }
+
+    .rail-icon-btn.logout:hover {
+      color: #fb7185;
+      background: rgba(251, 113, 133, 0.12);
+      border-color: rgba(251, 113, 133, 0.35);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .rail-icon-btn {
+      background: rgba(15, 23, 42, 0.05);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .rail-icon-btn:hover {
+      background: rgba(15, 23, 42, 0.1);
+    }
+
+    .user-name {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .level-card {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .level-top {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .level-badge {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--primary);
+      letter-spacing: 0.02em;
+    }
+
+    .level-xp-text {
+      font-size: 10px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .level-title {
+      font-size: 11px;
+      color: var(--text);
+      opacity: 0.9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .level-bar-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 9999px;
+      background: rgba(255, 255, 255, 0.1);
+      overflow: hidden;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .level-bar-track {
+      background: rgba(15, 23, 42, 0.1);
+    }
+
+    .level-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 9999px;
+      background: var(--primary);
+      transition: width 0.5s ease;
+    }
+
+    .sync-rail-btn {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .sync-rail-btn:hover {
+      color: var(--text);
+      background: rgba(255, 255, 255, 0.09);
+      border-color: var(--border-strong);
+    }
+
+    .sync-rail-btn.cloud {
+      color: var(--primary);
+      border-color: var(--primary-border);
+      background: var(--primary-dim);
+    }
+
+    .sync-rail-btn.syncing svg {
+      animation: dnd-spin 0.9s linear infinite;
+    }
+
+    .logout-rail-btn {
+      width: 100%;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .logout-rail-btn.visible {
+      display: inline-flex;
+    }
+
+    .logout-rail-btn:hover {
+      color: #fb7185;
+      border-color: rgba(251, 113, 133, 0.35);
+      background: rgba(251, 113, 133, 0.1);
+    }
+
+    .logout-rail-btn:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+
+    @keyframes dnd-spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+
+    @media (max-width: 920px) {
+      .right-rail {
+        display: none;
+      }
+    }
+
+    /* Keyboard Shortcut Toast */
+    .shortcut-toast {
+      position: fixed;
+      bottom: 72px;
+      left: 50%;
+      transform: translateX(-50%) translateY(10px);
+      z-index: 40;
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 14px;
+      border-radius: 9999px;
+      background: rgba(15, 21, 31, 0.92);
+      border: 1px solid var(--border-strong);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    }
+
+    .shortcut-toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    .shortcut-toast-key {
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--primary);
+    }
+
+    /* Logout Confirmation Modal */
+    .logout-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+
+    .logout-modal-backdrop.open {
+      display: flex;
+    }
+
+    .logout-modal {
+      width: 100%;
+      max-width: 460px;
+      border-radius: 22px;
+      border: 1px solid #1d2634;
+      background: #0e141e;
+      color: #f1f5f9;
+      padding: 24px 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      text-align: left;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .logout-modal {
+      background: #ffffff;
+      border-color: #e2e8f0;
+      color: #0f172a;
+      box-shadow: 0 24px 60px rgba(15, 23, 42, 0.18);
+    }
+
+    .logout-modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .logout-modal-title-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .logout-modal-icon {
+      width: 40px;
+      height: 40px;
+      border-radius: 14px;
+      background: rgba(244, 63, 94, 0.14);
+      color: #fb7185;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .logout-modal-title {
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+
+    .logout-modal-subtitle {
+      font-size: 12px;
+      color: #94a3b8;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .logout-modal-close {
+      background: transparent;
+      border: none;
+      color: #94a3b8;
+      cursor: pointer;
+      padding: 6px;
+      border-radius: 9999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .logout-modal-close:hover {
+      background: rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .logout-modal-close:hover {
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+
+    .logout-modal-copy {
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: #94a3b8;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .logout-modal-copy {
+      color: #475569;
+    }
+
+    .logout-modal-advisory {
+      padding-top: 10px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12.5px;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .logout-modal-advisory {
+      border-top-color: #e2e8f0;
+    }
+
+    .logout-modal-advisory-title {
+      font-weight: 600;
+    }
+
+    .logout-modal-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding-top: 4px;
+    }
+
+    .logout-btn-clear {
+      width: 100%;
+      padding: 10px 16px;
+      border-radius: 12px;
+      border: none;
+      background: #e11d48;
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+
+    .logout-btn-clear:hover {
+      background: #be123c;
+    }
+
+    .logout-btn-keep {
+      width: 100%;
+      padding: 10px 16px;
+      border-radius: 12px;
+      border: 1px solid rgba(148, 163, 184, 0.28);
+      background: transparent;
+      color: #e2e8f0;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .logout-btn-keep:hover {
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .logout-btn-keep {
+      color: #334155;
+      border-color: #cbd5e1;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .logout-btn-keep:hover {
+      background: #f1f5f9;
+    }
+
+    .logout-btn-cancel {
+      width: 100%;
+      padding: 6px 16px;
+      border: none;
+      background: transparent;
+      color: #94a3b8;
+      font-size: 12px;
+      cursor: pointer;
+      transition: color 0.15s ease;
+    }
+
+    .logout-btn-cancel:hover {
+      color: #ffffff;
+    }
+
+    body[data-theme="light"]:not(.has-scenery) .logout-btn-cancel:hover {
+      color: #0f172a;
+    }
+
+    .logout-btn-clear:disabled,
+    .logout-btn-keep:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+
+    @media (max-width: 640px) {
+      header, footer {
+        padding: 16px 20px;
+      }
+      .footer-left, .footer-right {
+        min-width: auto;
+      }
+      .quote-wrap {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-canvas"></div>
+  <div class="bg-photo" id="bgPhotoA"></div>
+  <div class="bg-photo" id="bgPhotoB"></div>
+  <div class="bg-scrim" id="bgScrim"></div>
+
+  <nav class="left-rail" aria-label="Quick navigation">
+    <a href="https://www.donotdistrb.com" class="rail-link" data-route="/" data-label="Dashboard" aria-label="Dashboard">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+        <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+        <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+        <rect x="3" y="16" width="7" height="5" rx="1"></rect>
+      </svg>
+    </a>
+    <a href="https://www.donotdistrb.com/blocklist" class="rail-link" data-route="/blocklist" data-label="Blocklist" aria-label="Blocklist">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+      </svg>
+    </a>
+    <a href="https://www.donotdistrb.com/statistics" class="rail-link" data-route="/statistics" data-label="Statistics" aria-label="Statistics">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="20" x2="18" y2="10"></line>
+        <line x1="12" y1="20" x2="12" y2="4"></line>
+        <line x1="6" y1="20" x2="6" y2="14"></line>
+      </svg>
+    </a>
+    <a href="https://www.donotdistrb.com/leaderboard" class="rail-link" data-route="/leaderboard" data-label="Leaderboard" aria-label="Leaderboard">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path>
+        <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path>
+        <path d="M4 22h16"></path>
+        <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path>
+        <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path>
+        <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path>
+      </svg>
+    </a>
+    <a href="https://www.donotdistrb.com/shortcuts" class="rail-link" data-route="/shortcuts" data-label="Shortcuts" aria-label="Shortcuts">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+      </svg>
+    </a>
+    <a href="https://www.donotdistrb.com/settings" class="rail-link" data-route="/settings" data-label="App Settings" aria-label="App Settings">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="4" y1="21" x2="4" y2="14"></line>
+        <line x1="4" y1="10" x2="4" y2="3"></line>
+        <line x1="12" y1="21" x2="12" y2="12"></line>
+        <line x1="12" y1="8" x2="12" y2="3"></line>
+        <line x1="20" y1="21" x2="20" y2="16"></line>
+        <line x1="20" y1="12" x2="20" y2="3"></line>
+        <line x1="1" y1="14" x2="7" y2="14"></line>
+        <line x1="9" y1="8" x2="15" y2="8"></line>
+        <line x1="17" y1="16" x2="23" y2="16"></line>
+      </svg>
+    </a>
+  </nav>
+
+  <!-- Right Status Rail: Signed-In View, Current Level -->
+  <aside class="right-rail" aria-label="Account and progress">
+    <div class="signed-in-view" id="signedInView">
+      <div class="user-avatar" id="userAvatar">U</div>
+      <div class="user-meta">
+        <div class="user-name" id="userName">User</div>
+      </div>
+      <div class="user-actions">
+        <button type="button" class="rail-icon-btn cloud" id="syncIconBtn" title="Sync now" aria-label="Sync now">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
+          </svg>
+        </button>
+        <button type="button" class="rail-icon-btn logout" id="logoutIconBtn" title="Sign out" aria-label="Sign out">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+            <polyline points="16 17 21 12 16 7" />
+            <line x1="21" y1="12" x2="9" y2="12" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="level-card">
+      <div class="level-top">
+        <span class="level-badge" id="levelBadge">Lv. 1</span>
+        <span class="level-xp-text" id="levelXpText">0 / 300 XP</span>
+      </div>
+      <div class="level-title" id="levelTitle">Novice Focus</div>
+      <div class="level-bar-track">
+        <div class="level-bar-fill" id="levelBarFill"></div>
+      </div>
+    </div>
+
+    <button type="button" class="sync-rail-btn" id="syncRailBtn" title="Sign in & sync across devices">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2" />
+      </svg>
+      <span id="syncRailLabel">Sign in &amp; Sync</span>
+    </button>
+  </aside>
+
+  <header>
+    <a href="https://www.donotdistrb.com" class="brand" id="brandLink" title="Open Do Not Disturb">
+      <img src="icons/logo-dark.png" alt="Do Not Disturb" class="brand-logo" />
+    </a>
+
+    <a href="https://www.donotdistrb.com" class="session-pill" id="sessionPill">
+      <span class="pill-dot"></span>
+      <span class="pill-timer" id="pillTimer" style="display: none;">25:00</span>
+      <span class="pill-label" id="pillLabel">Open Dashboard</span>
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted);">
+        <line x1="7" y1="17" x2="17" y2="7"></line>
+        <polyline points="7 7 17 7 17 17"></polyline>
+      </svg>
+    </a>
+  </header>
+
+  <main>
+    <div class="centerpiece-stage">
+      <div class="idle-clock-wrap" id="idleClockWrap">
+        <div class="date-line" id="dateLine"></div>
+        <div class="clock" id="clock">00:00</div>
+      </div>
+
+      <!-- Classical Timer (replaces date & clock when timer is active) -->
+      <div class="classical-timer-wrap" id="classicalTimerWrap">
+        <svg class="classical-ring-svg" viewBox="0 0 240 240" aria-hidden="true">
+          <circle class="classical-ring-track" cx="120" cy="120" r="106"></circle>
+          <circle class="classical-ring-progress" id="classicalRingProgress" cx="120" cy="120" r="106" stroke-dasharray="666.02" stroke-dashoffset="0"></circle>
+        </svg>
+        <div class="classical-timer-inner">
+          <span class="classical-mode-badge" id="classicalModeBadge">FOCUS TIME</span>
+          <span class="classical-digits" id="classicalDigits">25:00</span>
+          <div class="classical-cycle">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            <span id="classicalCycleText">Cycle 1 of 4</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="greeting" id="greeting">
+      <span id="greetingPrefix">Good morning</span><span id="greetingComma"></span><span class="greeting-name" id="greetingName" title="Click to set your name"></span><span>.</span>
+    </div>
+
+    <div class="focus-block">
+      <!-- Prompt State -->
+      <div id="focusPromptWrap" style="width: 100%;">
+        <div class="focus-prompt-label">What is your main focus for today?</div>
+        <input
+          type="text"
+          id="focusInput"
+          class="focus-input"
+          placeholder="Type one clear intention..."
+          maxlength="120"
+          autocomplete="off"
+        />
+      </div>
+
+      <!-- Active Focus State -->
+      <div class="focus-active-wrap" id="focusActiveWrap">
+        <div class="focus-eyebrow">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <circle cx="12" cy="12" r="6"></circle>
+            <circle cx="12" cy="12" r="2"></circle>
+          </svg>
+          <span id="focusEyebrow">Today</span>
+        </div>
+        <div class="focus-item-row">
+          <button type="button" class="focus-checkbox" id="focusCheckbox" aria-label="Toggle focus completion">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="display: none;" id="focusCheckIcon">
+              <polyline points="20 6 9 17 4 12"></polyline>
+            </svg>
+          </button>
+          <span class="focus-text" id="focusText"></span>
+          <button type="button" class="focus-clear-btn" id="focusClearBtn" title="Clear focus">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Session Milestones -->
+    <div class="milestones-block" id="milestonesBlock">
+      <div class="milestones-card">
+        <div class="milestones-header">
+          <div class="milestones-title-wrap">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path>
+              <line x1="4" y1="22" x2="4" y2="15"></line>
+            </svg>
+            <span>Milestones</span>
+            <span class="milestones-count" id="milestonesCount" style="display: none;">0/0</span>
+          </div>
+          <div class="milestones-header-actions">
+            <button type="button" class="milestones-toggle-btn" id="milestonesToggleBtn">+ Add milestone</button>
+            <button type="button" class="milestones-expand-btn" id="milestonesExpandBtn" title="Show all milestones" aria-label="Show all milestones" style="display: none;">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="milestone-preview-row" id="milestonePreviewRow">
+          <button type="button" class="milestone-checkbox" id="milestonePreviewCheckbox" aria-label="Toggle next milestone"></button>
+          <span class="milestone-preview-label" id="milestonePreviewLabel"></span>
+        </div>
+      </div>
+
+      <div class="milestones-popover" id="milestonesPopover">
+        <ul class="milestone-list" id="milestoneList" style="display: none;"></ul>
+
+        <div class="milestone-add-row" id="milestoneAddRow">
+          <input
+            type="text"
+            id="milestoneInput"
+            class="milestone-input"
+            placeholder="Add a milestone or next step..."
+            maxlength="140"
+            autocomplete="off"
+          />
+          <button type="button" id="milestoneAddBtn" class="milestone-add-btn" disabled>Add</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Focus Session Controls -->
+    <div class="focus-timer-panel" id="focusTimerPanel">
+      <div class="timer-idle-row" id="timerIdleView">
+        <button type="button" class="start-focus-btn" id="startFocusBtn">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          <span>Start Focus</span>
+          <span class="start-focus-duration" id="startFocusDuration">25m</span>
+        </button>
+      </div>
+
+      <div class="timer-active-card" id="timerActiveView">
+        <div class="timer-active-controls-pill">
+          <span class="timer-active-shield" id="timerActiveShield">0 sites guarded</span>
+          <div class="timer-active-actions">
+            <button type="button" class="timer-ctrl-btn" id="pauseResumeBtn" title="Pause session" aria-label="Pause or resume focus session">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" id="pauseIcon">
+                <rect x="6" y="4" width="4" height="16"></rect>
+                <rect x="14" y="4" width="4" height="16"></rect>
+              </svg>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" id="playIcon" style="display: none;">
+                <polygon points="5 3 19 12 5 21 5 3"></polygon>
+              </svg>
+            </button>
+            <button type="button" class="timer-ctrl-btn stop" id="stopFocusBtn" title="End session" aria-label="End focus session">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="5" y="5" width="14" height="14" rx="2"></rect>
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="shield-hint" id="shieldHint"></div>
+    </div>
+  </main>
+
+  <footer>
+    <div class="footer-left">
+      <button type="button" class="icon-btn" id="settingsBtn" title="Customize New Tab">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
+
+    <div class="quote-wrap" id="quoteWrap" title="Click for another quote">
+      <div class="quote-text" id="quoteText"></div>
+      <div class="quote-author" id="quoteAuthor"></div>
+    </div>
+
+    <div class="footer-right">
+      <a href="https://www.donotdistrb.com/blocklist" class="footer-link" id="blocklistLink">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </svg>
+        <span>Blocklist</span>
+      </a>
+    </div>
+  </footer>
+
+  <!-- Settings Popover -->
+  <div class="settings-popover" id="settingsPopover">
+    <div class="settings-title">New Tab Settings</div>
+
+    <div class="setting-row">
+      <label for="nameSettingInput">Your name</label>
+      <input type="text" id="nameSettingInput" class="setting-input" placeholder="Optional" maxlength="32" />
+    </div>
+
+    <div class="setting-row">
+      <span>24-hour clock</span>
+      <label class="switch">
+        <input type="checkbox" id="toggle24h" />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="setting-row">
+      <span>Ambient scenery</span>
+      <label class="switch">
+        <input type="checkbox" id="toggleScenery" />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="setting-row">
+      <span>Show daily quote</span>
+      <label class="switch">
+        <input type="checkbox" id="toggleQuote" />
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <!-- Shortcut Toast -->
+  <div class="shortcut-toast" id="shortcutToast" role="status" aria-live="polite">
+    <span id="shortcutToastMsg"></span>
+    <span class="shortcut-toast-key" id="shortcutToastKey"></span>
+  </div>
+
+  <!-- Logout Confirmation Modal -->
+  <div class="logout-modal-backdrop" id="logoutConfirmModal" role="dialog" aria-modal="true" aria-labelledby="logoutModalTitle">
+    <div class="logout-modal" id="logoutModalCard">
+      <div class="logout-modal-header">
+        <div class="logout-modal-title-group">
+          <div class="logout-modal-icon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+          </div>
+          <div style="min-width: 0;">
+            <div class="logout-modal-title" id="logoutModalTitle">Sign Out</div>
+            <div class="logout-modal-subtitle" id="logoutModalEmail"></div>
+          </div>
+        </div>
+
+        <button type="button" class="logout-modal-close" id="logoutModalCloseBtn" aria-label="Close dialog">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="6" />
+          </svg>
+        </button>
+      </div>
+
+      <p class="logout-modal-copy">
+        Your focus history, custom presets, streaks, Flow XP, and achievements are safely backed up to your account.
+      </p>
+
+      <div class="logout-modal-advisory">
+        <div class="logout-modal-advisory-title">Leaving a shared or public computer?</div>
+        <p class="logout-modal-copy">
+          Choose &ldquo;Clear this device&rdquo; so others on this computer cannot see your offline history.
+        </p>
+      </div>
+
+      <div class="logout-modal-actions">
+        <button type="button" class="logout-btn-clear" id="logoutClearDeviceBtn">
+          Clear this device &amp; sign out
+        </button>
+        <button type="button" class="logout-btn-keep" id="logoutKeepCopyBtn">
+          Keep offline copy &amp; sign out
+        </button>
+        <button type="button" class="logout-btn-cancel" id="logoutCancelBtn">
+          Cancel
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script src="newtab.js"></script>
+</body>
+</html>

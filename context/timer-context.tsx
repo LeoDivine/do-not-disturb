@@ -12,7 +12,15 @@ import React, {
 import { useTheme } from "./theme-context";
 import { extensionClient } from "../lib/blocking/extension-client";
 import { getStoredBlocklist } from "../lib/blocking/blocklist-store";
-import { recordCompletedSession, toLocalDateString } from "../lib/sessions/session-store";
+import {
+  recordCompletedSession,
+  toLocalDateString,
+  getAdaptiveIntervalRecommendation,
+} from "../lib/sessions/session-store";
+import {
+  getStoredGamification,
+  resolveSessionStake,
+} from "../lib/gamification/gamification-store";
 import { getSoundSynth } from "../lib/sound/sound-synth";
 import { playFocusAudio, pauseFocusAudio, stopFocusAudio } from "../lib/sound/audio-coordinator";
 import {
@@ -27,7 +35,6 @@ import {
   getNearestHoliday,
   isThemeUnlocked,
 } from "../components/gamification/holiday-themes";
-import { getStoredGamification } from "../lib/gamification/gamification-store";
 
 export type SessionMode = "focus" | "shortBreak" | "longBreak";
 export type VisualMode = "timer" | "garden" | "auto" | HolidayId;
@@ -129,10 +136,23 @@ export const MODE_COLORS: Record<SessionMode, ModeColorConfig> = {
 
 export const getModeDurations = (s?: UserSettingsPayload): Record<SessionMode, number> => {
   const settings = s || DEFAULT_SETTINGS;
+  const baseFocus = settings.deepFocusMinutes || 25;
+  const baseShort = settings.shortBreakMinutes || 5;
+  const baseLong = settings.longBreakMinutes || 15;
+
+  if (settings.adaptiveIntervals && typeof window !== "undefined") {
+    const rec = getAdaptiveIntervalRecommendation(baseFocus, baseShort, baseLong);
+    return {
+      focus: rec.focusMinutes * 60,
+      shortBreak: rec.shortBreakMinutes * 60,
+      longBreak: rec.longBreakMinutes * 60,
+    };
+  }
+
   return {
-    focus: (settings.deepFocusMinutes || 25) * 60,
-    shortBreak: (settings.shortBreakMinutes || 5) * 60,
-    longBreak: (settings.longBreakMinutes || 15) * 60,
+    focus: baseFocus * 60,
+    shortBreak: baseShort * 60,
+    longBreak: baseLong * 60,
   };
 };
 
@@ -228,6 +248,11 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
   const modeRef = useRef<SessionMode>(mode);
   useEffect(() => {
     modeRef.current = mode;
+    if (typeof window !== "undefined") {
+      try {
+        getSoundSynth().setFocusStateProfile(mode);
+      } catch {}
+    }
   }, [mode]);
 
   // Visualizer display mode: Circular Arc, Blooming Zen Garden, or Seasonal Holiday Themes
@@ -851,6 +876,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
               cycle: cycleRef.current,
               totalCycles: totalCyclesRef.current,
             });
+            resolveSessionStake(true);
           } catch (e) {
             console.error("Failed to record completed session", e);
           }
@@ -1075,6 +1101,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
           cycle: currentCycle,
           totalCycles: totalCyclesRef.current,
         });
+        resolveSessionStake(false);
       } catch {}
     }
 
@@ -1121,6 +1148,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
           cycle: currentCycle,
           totalCycles: totalCyclesRef.current,
         });
+        resolveSessionStake(false);
       } catch {}
     }
 
@@ -1193,6 +1221,134 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
       (isRunning || (secondsLeft < totalSeconds && secondsLeft > 0))
     );
   }, [settings.lockSettingsDuringFocus, mode, isRunning, secondsLeft, totalSeconds]);
+
+  // Bidirectional sync: adopt timer sessions started/paused/stopped from the extension (e.g. New Tab or Popup)
+  const lastExtSyncSigRef = useRef<string>("");
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const applyExtensionSession = (extSession: any) => {
+      const sig = extSession
+        ? `${extSession.status}:${extSession.mode}:${extSession.endsAt || 0}:${extSession.secondsRemaining || 0}`
+        : "null";
+      if (sig === lastExtSyncSigRef.current) return;
+      lastExtSyncSigRef.current = sig;
+
+      const now = Date.now();
+      const todayStr = toLocalDateString(new Date());
+
+      if (extSession && extSession.status === "running" && extSession.endsAt && extSession.endsAt > now) {
+        const targetMode: SessionMode =
+          extSession.mode === "shortBreak" || extSession.mode === "longBreak" ? extSession.mode : "focus";
+        const remaining = Math.max(0, Math.ceil((extSession.endsAt - now) / 1000));
+        const planned = extSession.totalDuration || durationsRef.current[targetMode] || 25 * 60;
+        const nextCycle = extSession.cycle || cycleRef.current || 1;
+
+        // Avoid redundant state churn if already running with essentially the same endsAt
+        if (
+          isRunningRef.current &&
+          modeRef.current === targetMode &&
+          endsAtRef.current &&
+          Math.abs(endsAtRef.current - extSession.endsAt) < 1500
+        ) {
+          return;
+        }
+
+        setModeState(targetMode);
+        setTotalSeconds(planned);
+        setSecondsLeft(remaining);
+        setIsRunning(true);
+        endsAtRef.current = extSession.endsAt;
+        sessionIdRef.current = extSession.id || sessionIdRef.current || `sess_${now}`;
+        setCycle(nextCycle);
+        cycleRef.current = nextCycle;
+        applyModeAttribute(targetMode);
+
+        persistAndBroadcast({
+          mode: targetMode,
+          secondsLeft: remaining,
+          totalSeconds: planned,
+          isRunning: true,
+          endsAt: extSession.endsAt,
+          cycle: nextCycle,
+          cycleDate: todayStr,
+          sessionId: sessionIdRef.current,
+        });
+      } else if (extSession && extSession.status === "paused") {
+        const targetMode: SessionMode =
+          extSession.mode === "shortBreak" || extSession.mode === "longBreak" ? extSession.mode : "focus";
+        const remaining = Math.max(0, extSession.secondsRemaining || 0);
+        const planned = extSession.totalDuration || durationsRef.current[targetMode] || 25 * 60;
+        const nextCycle = extSession.cycle || cycleRef.current || 1;
+
+        if (!isRunningRef.current && modeRef.current === targetMode && Math.abs(secondsLeftRef.current - remaining) <= 1) {
+          return;
+        }
+
+        setModeState(targetMode);
+        setTotalSeconds(planned);
+        setSecondsLeft(remaining);
+        setIsRunning(false);
+        endsAtRef.current = null;
+        setCycle(nextCycle);
+        cycleRef.current = nextCycle;
+        applyModeAttribute(targetMode);
+
+        persistAndBroadcast({
+          mode: targetMode,
+          secondsLeft: remaining,
+          totalSeconds: planned,
+          isRunning: false,
+          endsAt: null,
+          cycle: nextCycle,
+          cycleDate: todayStr,
+          sessionId: extSession.id || sessionIdRef.current,
+        });
+      } else if (!extSession && isRunningRef.current) {
+        // Stopped externally (e.g. from New Tab or Popup)
+        const targetMode = modeRef.current;
+        const resetDur = durationsRef.current[targetMode] || 25 * 60;
+        setIsRunning(false);
+        endsAtRef.current = null;
+        setSecondsLeft(resetDur);
+        setTotalSeconds(resetDur);
+        persistAndBroadcast({
+          mode: targetMode,
+          secondsLeft: resetDur,
+          totalSeconds: resetDur,
+          isRunning: false,
+          endsAt: null,
+          cycle: cycleRef.current || 1,
+          cycleDate: todayStr,
+          sessionId: null,
+        });
+      }
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.source === "dnd-extension" && event.data?.type === "DND_SESSION_UPDATED") {
+        applyExtensionSession(event.data.session);
+      }
+    };
+
+    const pullExtensionStatus = () => {
+      extensionClient.checkStatus().then((status) => {
+        if (status?.activeSession) {
+          applyExtensionSession(status.activeSession);
+        }
+      }).catch(() => {});
+    };
+
+    window.addEventListener("message", handleMessage);
+    window.addEventListener("dnd-extension-ready", pullExtensionStatus);
+    pullExtensionStatus();
+
+    return () => {
+      window.removeEventListener("message", handleMessage);
+      window.removeEventListener("dnd-extension-ready", pullExtensionStatus);
+    };
+  }, [persistAndBroadcast, applyModeAttribute]);
 
   const value = useMemo(
     () => ({

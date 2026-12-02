@@ -592,3 +592,241 @@ export function getSessionStats(): SessionStats {
     distractionFreeRate,
   };
 }
+
+// ============================================================================
+// Adaptive Pomodoro Intervals, Accountability Ghost, & Insights Analytics
+// ============================================================================
+
+export interface AdaptiveIntervalRecommendation {
+  focusMinutes: number;
+  shortBreakMinutes: number;
+  longBreakMinutes: number;
+  reason: string;
+  sampleSize: number;
+}
+
+export function getAdaptiveIntervalRecommendation(
+  baseFocus = 25,
+  baseShort = 5,
+  baseLong = 15
+): AdaptiveIntervalRecommendation {
+  const sessions = getStoredSessions().filter((s) => s.mode === "focus");
+  if (sessions.length < 3) {
+    return {
+      focusMinutes: baseFocus,
+      shortBreakMinutes: baseShort,
+      longBreakMinutes: baseLong,
+      reason: "Complete at least 3 focus sessions to calibrate adaptive intervals.",
+      sampleSize: sessions.length,
+    };
+  }
+
+  const recent = sessions.slice(0, 12);
+  const completed = recent.filter((s) => s.statusSuccess).length;
+  const completionRate = completed / recent.length;
+  const avgDeflections =
+    recent.reduce((sum, s) => sum + (s.deflectionsCount || 0), 0) / recent.length;
+
+  let focusMinutes = baseFocus;
+  let shortBreakMinutes = baseShort;
+  let longBreakMinutes = baseLong;
+  let reason = "Balanced cadence matching your steady completion rate.";
+
+  if (completionRate >= 0.85 && avgDeflections <= 1) {
+    focusMinutes = Math.min(50, baseFocus + 10);
+    shortBreakMinutes = Math.min(10, baseShort + 2);
+    longBreakMinutes = Math.min(25, baseLong + 5);
+    reason = `High completion (${Math.round(completionRate * 100)}%) & low distractions — extending focus to ${focusMinutes}m.`;
+  } else if (completionRate >= 0.7 && avgDeflections <= 2) {
+    focusMinutes = Math.min(45, baseFocus + 5);
+    reason = `Solid rhythm (${Math.round(completionRate * 100)}%) — gently nudging focus to ${focusMinutes}m.`;
+  } else if (completionRate < 0.55 || avgDeflections > 3) {
+    focusMinutes = Math.max(15, baseFocus - 5);
+    shortBreakMinutes = Math.max(3, baseShort);
+    reason = `Frequent interruptions detected — shortening sprint to ${focusMinutes}m to rebuild momentum.`;
+  }
+
+  return {
+    focusMinutes,
+    shortBreakMinutes,
+    longBreakMinutes,
+    reason,
+    sampleSize: recent.length,
+  };
+}
+
+export interface BestFocusDayGhost {
+  dateStr: string;
+  dateLabel: string;
+  totalMinutes: number;
+  sessionCount: number;
+  todayMinutes: number;
+}
+
+export function getBestFocusDay(): BestFocusDayGhost | null {
+  const focusSessions = getStoredSessions().filter((s) => s.mode === "focus" && s.statusSuccess);
+  if (focusSessions.length === 0) return null;
+
+  const byDay: Record<string, { seconds: number; count: number; timestamp: number }> = {};
+  const todayStr = toLocalDateString(new Date());
+  let todaySeconds = 0;
+
+  for (const s of focusSessions) {
+    const dt = new Date(s.completedAt || s.startedAt);
+    const key = toLocalDateString(dt);
+    if (key === todayStr) {
+      todaySeconds += s.actualSeconds;
+      continue;
+    }
+    if (!byDay[key]) {
+      byDay[key] = { seconds: 0, count: 0, timestamp: dt.getTime() };
+    }
+    byDay[key].seconds += s.actualSeconds;
+    byDay[key].count += 1;
+  }
+
+  const entries = Object.entries(byDay);
+  if (entries.length === 0) {
+    // Only today has data so far; use today as baseline target
+    return {
+      dateStr: todayStr,
+      dateLabel: "Today (Baseline)",
+      totalMinutes: Math.max(25, Math.round(todaySeconds / 60)),
+      sessionCount: focusSessions.length,
+      todayMinutes: Math.round(todaySeconds / 60),
+    };
+  }
+
+  entries.sort((a, b) => b[1].seconds - a[1].seconds);
+  const [bestDate, best] = entries[0];
+  const d = new Date(best.timestamp);
+
+  return {
+    dateStr: bestDate,
+    dateLabel: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+    totalMinutes: Math.round(best.seconds / 60),
+    sessionCount: best.count,
+    todayMinutes: Math.round(todaySeconds / 60),
+  };
+}
+
+export interface DistractionFingerprintData {
+  topSites: { domain: string; count: number }[];
+  peakDistractionHour: string | null;
+  riskyTaskIntents: { intent: string; avgDeflections: number }[];
+  totalDeflectionsAnalyzed: number;
+}
+
+export function getDistractionFingerprint(): DistractionFingerprintData {
+  const logs = getDeflectionLogs();
+  const siteCounts: Record<string, number> = {};
+  const hourCounts: Record<number, number> = {};
+
+  for (const log of logs) {
+    const dom = log.domain.toLowerCase().replace(/^www\./, "");
+    siteCounts[dom] = (siteCounts[dom] || 0) + 1;
+    const hr = new Date(log.timestamp).getHours();
+    hourCounts[hr] = (hourCounts[hr] || 0) + 1;
+  }
+
+  const topSites = Object.entries(siteCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([domain, count]) => ({ domain, count }));
+
+  let peakDistractionHour: string | null = null;
+  const hourEntries = Object.entries(hourCounts).sort((a, b) => b[1] - a[1]);
+  if (hourEntries.length > 0) {
+    const h = Number(hourEntries[0][0]);
+    const ampm = h >= 12 ? "PM" : "AM";
+    const h12 = h % 12 === 0 ? 12 : h % 12;
+    peakDistractionHour = `${h12}:00 ${ampm}`;
+  }
+
+  const sessions = getStoredSessions().filter((s) => s.mode === "focus" && (s.intent || s.goal));
+  const intentStats: Record<string, { totalDefl: number; count: number }> = {};
+  for (const s of sessions) {
+    const label = (s.intent || s.goal || "General").trim();
+    if (!intentStats[label]) intentStats[label] = { totalDefl: 0, count: 0 };
+    intentStats[label].totalDefl += s.deflectionsCount || 0;
+    intentStats[label].count += 1;
+  }
+
+  const riskyTaskIntents = Object.entries(intentStats)
+    .map(([intent, v]) => ({
+      intent,
+      avgDeflections: Number((v.totalDefl / v.count).toFixed(1)),
+    }))
+    .filter((x) => x.avgDeflections > 0)
+    .sort((a, b) => b.avgDeflections - a.avgDeflections)
+    .slice(0, 3);
+
+  return {
+    topSites,
+    peakDistractionHour,
+    riskyTaskIntents,
+    totalDeflectionsAnalyzed: logs.length,
+  };
+}
+
+export interface EnergyTaskBucket {
+  period: "Morning (5am–12pm)" | "Afternoon (12pm–5pm)" | "Evening (5pm–9pm)" | "Night (9pm–5am)";
+  sessions: number;
+  completionRate: number;
+  topTask: string;
+}
+
+export function getEnergyToTaskMatching(): {
+  buckets: EnergyTaskBucket[];
+  recommendation: string;
+} {
+  const focusSessions = getStoredSessions().filter((s) => s.mode === "focus");
+  const periodMap: Record<
+    EnergyTaskBucket["period"],
+    { total: number; completed: number; tasks: Record<string, number> }
+  > = {
+    "Morning (5am–12pm)": { total: 0, completed: 0, tasks: {} },
+    "Afternoon (12pm–5pm)": { total: 0, completed: 0, tasks: {} },
+    "Evening (5pm–9pm)": { total: 0, completed: 0, tasks: {} },
+    "Night (9pm–5am)": { total: 0, completed: 0, tasks: {} },
+  };
+
+  for (const s of focusSessions) {
+    const h = new Date(s.completedAt || s.startedAt).getHours();
+    const period: EnergyTaskBucket["period"] =
+      h >= 5 && h < 12
+        ? "Morning (5am–12pm)"
+        : h >= 12 && h < 17
+        ? "Afternoon (12pm–5pm)"
+        : h >= 17 && h < 21
+        ? "Evening (5pm–9pm)"
+        : "Night (9pm–5am)";
+
+    const entry = periodMap[period];
+    entry.total += 1;
+    if (s.statusSuccess) entry.completed += 1;
+    const taskLabel = (s.intent || s.goal || "Deep Work").trim();
+    entry.tasks[taskLabel] = (entry.tasks[taskLabel] || 0) + 1;
+  }
+
+  const buckets: EnergyTaskBucket[] = (Object.keys(periodMap) as EnergyTaskBucket["period"][]).map(
+    (period) => {
+      const data = periodMap[period];
+      const topTaskEntry = Object.entries(data.tasks).sort((a, b) => b[1] - a[1])[0];
+      return {
+        period,
+        sessions: data.total,
+        completionRate: data.total > 0 ? Math.round((data.completed / data.total) * 100) : 0,
+        topTask: topTaskEntry ? topTaskEntry[0] : "—",
+      };
+    }
+  );
+
+  const activeBuckets = buckets.filter((b) => b.sessions > 0).sort((a, b) => b.completionRate - a.completionRate || b.sessions - a.sessions);
+  const recommendation =
+    activeBuckets.length > 0
+      ? `Your highest completion (${activeBuckets[0].completionRate}%) is in the ${activeBuckets[0].period.split(" ")[0]}. Schedule "${activeBuckets[0].topTask !== "—" ? activeBuckets[0].topTask : "your hardest task"}" then.`
+      : "Log a few tagged focus sessions to match your energy peaks to task types.";
+
+  return { buckets, recommendation };
+}

@@ -11,8 +11,11 @@ Web pages running in sandbox browser tabs cannot alter network requests or block
 ```
 extension/
 ├── manifest.json       # Manifest V3 configuration & permission grants
-├── background.js       # Background Service Worker (DNR rules & alarms)
+├── background.js       # Background Service Worker (DNR rules, cognitive load, alarms)
 ├── content.js          # Web-page content script bridge
+├── focus-guard.js      # <all_urls> script (flow cadence, tab-switch check-in, load toast)
+├── newtab.html         # Clean New Tab focus workspace markup & styles
+├── newtab.js           # Clean New Tab controller (timer, anchor, milestones, XP)
 ├── popup.html          # Toolbar quick-status popup markup
 ├── popup.js            # Toolbar quick-status logic & quick toggles
 ├── blocked.html        # Bundled offline fallback deflection page
@@ -30,8 +33,11 @@ The extension requests only the minimum required permissions to perform its focu
 | `declarativeNetRequest` | Enables high-performance, privacy-preserving HTTP request redirection without inspecting request payloads or browsing history. |
 | `storage` | Persists session configuration, active blocked domains, and deflection counts across browser sessions. |
 | `alarms` | Schedules background alarms (`chrome.alarms`) that guarantee rules are automatically lifted when a session expires, even if the web app tab is closed. |
-| `tabs` | Allows the extension to immediately scan open tabs and deflect distracting websites (e.g. playing YouTube videos) the moment a timer starts without requiring a manual refresh. |
+| `tabs` | Allows the extension to immediately scan open tabs and deflect distracting websites (e.g. playing YouTube videos) the moment a timer starts without requiring a manual refresh, and track tab-switch frequency for Mental Space scoring. |
+| `idle` | Detects user inactivity for Flow State / Current Pace classification. |
+| `notifications` | Displays desktop alerts when Mental Space reaches overload or Deep Flow auto-protection activates. |
 | `host_permissions: ["<all_urls>"]` | Required by Chromium to allow dynamic redirection of arbitrary user-defined blocked URLs (e.g., `reddit.com`, `x.com`, `youtube.com`). |
+| `chrome_url_overrides.newtab` | Replaces the browser's default New Tab page with `newtab.html`, providing an instant, Momentum-style focus workspace synced with active sessions. |
 
 ---
 
@@ -115,9 +121,21 @@ sequenceDiagram
 - `DND_REGISTER_ORIGIN`: Automatically sent by `content.js` on page load to configure the active dashboard URL.
 - `DND_PING` / `DND_PONG`: Periodic heartbeat ensuring the extension is installed and responsive.
 - `DND_GET_STATUS` / `DND_STATUS_RESPONSE`: Queries active session state, rule count, and blocked domains.
-- `DND_SYNC_SESSION`: Transmits updated timer countdown, mode, target domain array, and deflects open tabs.
+- `DND_SYNC_SESSION`: Transmits updated timer countdown, mode, target domain array (persisting `dnd_saved_domains` as a fallback for New Tab-initiated sessions), and deflects open tabs.
 - `DND_STOP_SESSION`: Immediately clears all dynamic rules and terminates blocking.
-- `DND_UPDATE_BLOCKLIST`: Updates domain rules without altering the running timer.
+- `DND_UPDATE_BLOCKLIST`: Updates domain rules and `dnd_saved_domains` without altering the running timer.
+- `DND_SYNC_SETTINGS`: Replicates web app settings, theme (`light`/`dark`), gamification state, sync profile, shortcuts, blocklist, primary focus anchor (`dnd_newtab_focus`), and session milestones (`dnd_session_milestones`) to `chrome.storage.local`.
+
+### Bidirectional Extension → Web App Events
+
+`content.js` also listens to `chrome.storage.onChanged` and posts updates back to the web app when state changes inside the New Tab or popup:
+
+- `DND_SESSION_UPDATED`: Pushes timer state changes initiated from the New Tab back to `TimerContext`.
+- `DND_FOCUS_GOAL_UPDATED`: Pushes primary focus anchor edits/completions back to `lib/focus/focus-store.ts`.
+- `DND_MILESTONES_UPDATED`: Pushes session milestone additions, toggles, or deletions back to `lib/focus/focus-store.ts`.
+- `DND_AUTH_LOGOUT`: Notifies the web app when the user signs out from the New Tab account rail (with optional `clearLocalDevice` flag).
+
+> For full details on the Clean New Tab workspace and focus milestone synchronization, see the [Clean New Tab & Focus Sync Guide](newtab-and-focus-sync.md).
 
 ---
 
@@ -182,3 +200,12 @@ if (Test-Path .\public\do-not-disturb-extension.zip) { Remove-Item -Force .\publ
 - **Service Worker Console**: On `chrome://extensions`, click the **"service worker"** link on the Do Not Disturb card to inspect background logs, dynamic rules, and alarms.
 - **Reloading Changes**: After modifying any file in `extension/`, click the circular **Reload** icon on the extension card in `chrome://extensions`.
 - **Inspecting Rules**: You can run `chrome.declarativeNetRequest.getDynamicRules()` directly in the service worker console to verify currently active redirection rules.
+
+---
+
+## 9. Cognitive Load, Flow Protection & Intent Passes
+
+- **Mental Space (Cognitive Load Scoring)**: `background.js` computes a 0–100 score from open tab count, 5-minute switch frequency, and average page dwell time, warning via notification and an in-page toast (`Lots Going On`) when ≥75.
+- **Flow State Auto-Protection**: `focus-guard.js` sends privacy-preserving cadence heartbeats (`DND_ACTIVITY_HEARTBEAT` — counts only, never keystrokes or content). Sustaining steady cadence for 3+ minutes activates blocking automatically if not already running.
+- **Quick Check-In (Context Switching Penalty Timer)**: Switching tabs during an active focus session shows a 5-second Shadow DOM countdown (`~12 minutes` recovery cost) with **Go Back to My Task** (`DND_RETURN_TO_TAB`).
+- **Intent-Based 10-Minute Pass (`DND_ALLOW_INTENT_PASS`)**: When a user enters an allowed work reason on `/blocked`, `background.js` adds a priority-10 `allow` rule for 10 minutes and schedules a `chrome.alarms` cleanup timer.

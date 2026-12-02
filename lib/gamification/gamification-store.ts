@@ -7,6 +7,7 @@
 import {
   Achievement,
   SessionRewardSummary,
+  StakeVaultState,
   UserGamificationState,
   XpBreakdownItem,
 } from "./types";
@@ -725,4 +726,113 @@ export function useCompassionateRestToken(): boolean {
     lastActiveDate: todayStr,
   });
   return true;
+}
+
+// ============================================================================
+// Loss Aversion Vault (Virtual XP Staking)
+// ============================================================================
+export const STAKE_VAULT_STORAGE_KEY = "dnd_stake_vault_v1";
+export const STAKE_VAULT_UPDATED_EVENT = "dnd-stake-vault-updated";
+
+export function getStakeVaultState(): StakeVaultState {
+  if (typeof window === "undefined") {
+    return { activeStakeXp: 0, totalStakeWon: 0, totalStakeLost: 0, lastOutcome: null };
+  }
+  try {
+    const raw = localStorage.getItem(STAKE_VAULT_STORAGE_KEY);
+    if (!raw) return { activeStakeXp: 0, totalStakeWon: 0, totalStakeLost: 0, lastOutcome: null };
+    const parsed = JSON.parse(raw);
+    return {
+      activeStakeXp: typeof parsed.activeStakeXp === "number" ? Math.max(0, parsed.activeStakeXp) : 0,
+      totalStakeWon: typeof parsed.totalStakeWon === "number" ? Math.max(0, parsed.totalStakeWon) : 0,
+      totalStakeLost: typeof parsed.totalStakeLost === "number" ? Math.max(0, parsed.totalStakeLost) : 0,
+      lastOutcome: parsed.lastOutcome || null,
+    };
+  } catch {
+    return { activeStakeXp: 0, totalStakeWon: 0, totalStakeLost: 0, lastOutcome: null };
+  }
+}
+
+function saveStakeVaultState(next: StakeVaultState): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(STAKE_VAULT_STORAGE_KEY, JSON.stringify(next));
+    window.dispatchEvent(new CustomEvent(STAKE_VAULT_UPDATED_EVENT, { detail: next }));
+  } catch {}
+}
+
+/**
+ * Lock a virtual XP stake on the current/next focus session.
+ */
+export function setSessionStake(stakeXp: number, allowChallengeCredit = false): StakeVaultState {
+  const gamification = getStoredGamification();
+  const maxAllowed = allowChallengeCredit ? Math.max(gamification.totalXp, stakeXp) : gamification.totalXp;
+  const clamped = Math.max(0, Math.min(maxAllowed, Math.round(stakeXp)));
+  const current = getStakeVaultState();
+  const next: StakeVaultState = {
+    ...current,
+    activeStakeXp: clamped,
+  };
+  saveStakeVaultState(next);
+  return next;
+}
+
+/**
+ * Resolve an active stake when a focus session finishes (won=true) or is aborted early (won=false).
+ */
+export function resolveSessionStake(won: boolean): {
+  resolved: boolean;
+  won: boolean;
+  deltaXp: number;
+  vault: StakeVaultState;
+} {
+  const vault = getStakeVaultState();
+  const stake = vault.activeStakeXp;
+  if (stake <= 0) {
+    return { resolved: false, won, deltaXp: 0, vault };
+  }
+
+  const gamification = getStoredGamification();
+  const deltaXp = won ? stake : -stake;
+  const nextTotalXp = Math.max(0, gamification.totalXp + deltaXp);
+  const calc = calculateLevelFromTotalXp(nextTotalXp);
+
+  saveStoredGamification({
+    ...gamification,
+    totalXp: nextTotalXp,
+    level: calc.level,
+    title: getLevelTitle(calc.level),
+    currentXp: calc.currentLevelXp,
+    nextLevelXp: calc.nextLevelXp,
+    levelProgressPercent: calc.progressPercent,
+  });
+
+  const nextVault: StakeVaultState = {
+    activeStakeXp: 0,
+    totalStakeWon: vault.totalStakeWon + (won ? stake : 0),
+    totalStakeLost: vault.totalStakeLost + (won ? 0 : stake),
+    lastOutcome: {
+      won,
+      amount: stake,
+      timestamp: Date.now(),
+    },
+  };
+  saveStakeVaultState(nextVault);
+
+  // Notify backend if this was a friend challenge
+  if (typeof window !== "undefined") {
+    try {
+      const challengeId = localStorage.getItem("dnd_active_challenge_id");
+      if (challengeId) {
+        localStorage.removeItem("dnd_active_challenge_id");
+        fetch("/api/challenges", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: challengeId, action: won ? "won" : "lost" }),
+        }).catch(() => {});
+      }
+    } catch {}
+  }
+
+  return { resolved: true, won, deltaXp, vault: nextVault };
 }

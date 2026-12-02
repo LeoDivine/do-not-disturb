@@ -53,6 +53,9 @@ export function TourProvider({ children }: { children: ReactNode }) {
       const timer = setTimeout(() => {
         if (typeof window !== "undefined" && window.innerWidth >= 768) {
           setIsOpen(true);
+          // Mark as seen as soon as it is shown so reloading/navigating won't re-trigger it
+          setPlatformTourSeen(true);
+          setHasSeenTour(true);
         }
       }, 700);
       return () => clearTimeout(timer);
@@ -116,15 +119,13 @@ export function TourProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const nextStep = useCallback(() => {
-    setCurrentStepIndex((prev) => {
-      if (prev < PLATFORM_TOUR_STEPS.length - 1) {
-        return prev + 1;
-      }
+    if (currentStepIndex < PLATFORM_TOUR_STEPS.length - 1) {
+      setCurrentStepIndex((prev) => Math.min(prev + 1, PLATFORM_TOUR_STEPS.length - 1));
+    } else {
       // Reached the end of the tour
       closeTour();
-      return prev;
-    });
-  }, [closeTour]);
+    }
+  }, [currentStepIndex, closeTour]);
 
   const prevStep = useCallback(() => {
     setCurrentStepIndex((prev) => Math.max(0, prev - 1));
