@@ -63,6 +63,44 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
   const storageMode: StorageMode = user ? "cloud" : "local";
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const payload = {
+      user: user
+        ? {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            avatarUrl: user.avatarUrl || null,
+          }
+        : null,
+      storageMode,
+      syncState,
+      lastSyncedAt,
+    };
+    try {
+      localStorage.setItem("dnd_sync_profile", JSON.stringify(payload));
+    } catch {}
+    window.dispatchEvent(new CustomEvent("dnd-sync-state-updated", { detail: payload }));
+  }, [user, storageMode, syncState, lastSyncedAt]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleMessage = (event: MessageEvent) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.source === "dnd-extension" && event.data?.type === "DND_AUTH_LOGOUT") {
+        if (event.data?.clearLocalDevice) {
+          clearAllLocalDeviceData();
+        }
+        setUser(null);
+        userRef.current = null;
+        setSyncState("idle");
+      }
+    };
+    window.addEventListener("message", handleMessage);
+    return () => window.removeEventListener("message", handleMessage);
+  }, []);
+
   const pullCloudData = useCallback(async () => {
     try {
       setSyncState("syncing");
@@ -113,6 +151,20 @@ export function SyncProvider({ children }: { children: ReactNode }) {
           setUser(profile);
           userRef.current = profile;
           pullCloudData();
+          return;
+        }
+
+        // If opened from extension New Tab with ?sync=1 while signed out, prompt login modal immediately
+        if (typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          if (params.get("sync") === "1" || params.get("login") === "1") {
+            setIsModalOpen(true);
+            params.delete("sync");
+            params.delete("login");
+            const cleanSearch = params.toString();
+            const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${window.location.hash}`;
+            window.history.replaceState({}, "", cleanUrl);
+          }
         }
       } catch (err) {
         console.warn("Could not check auth status", err);

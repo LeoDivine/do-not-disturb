@@ -81,7 +81,7 @@ export default function Navbar() {
     { label: "Blocklist", href: "/blocklist" },
     { label: "Leaderboard", href: "/leaderboard" },
     { label: "Statistics", href: "/statistics" },
-    { label: "Connected Apps", href: "/connected-apps" },
+    // { label: "Connected Apps", href: "/connected-apps" },
     { label: "Settings", href: "/settings" },
   ];
 

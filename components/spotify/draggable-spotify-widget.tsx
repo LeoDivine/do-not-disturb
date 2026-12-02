@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
-import Link from "next/link";
 import { useTheme } from "../../context/theme-context";
 import { sendSpotifyCommand } from "../../lib/sound/audio-coordinator";
 import { getSoundSynth } from "../../lib/sound/sound-synth";
@@ -1143,21 +1142,6 @@ export default function DraggableSpotifyWidget() {
                       );
                     })
                   )}
-                </div>
-              )}
-
-              {/* Not Connected prompt */}
-              {!connected && (
-                <div className="p-3 rounded-xl bg-black/5 dark:bg-white/5 border border-inherit text-center flex flex-col gap-1.5">
-                  <span className="text-xs text-[#64748b] dark:text-[#7e8c9f]">
-                    Listen to your personal Spotify library
-                  </span>
-                  <Link
-                    href="/connected-apps"
-                    className="text-xs font-semibold text-[#1DB954] hover:underline"
-                  >
-                    Connect Spotify account →
-                  </Link>
                 </div>
               )}
 

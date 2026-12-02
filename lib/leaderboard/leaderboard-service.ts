@@ -1,4 +1,5 @@
 import { prisma } from "../prisma";
+import { isSuperAdminEmail } from "../auth";
 import { getLevelTitle } from "../gamification/gamification-store";
 import {
   LeaderboardEntry,
@@ -47,6 +48,7 @@ export async function getLeaderboardData({
   guestStats,
 }: ComputeLeaderboardParams): Promise<LeaderboardResponse> {
   const allUsersMap = new Map<string, LeaderboardUser>();
+  const skippedSuperAdminIds = new Set<string>();
 
   const startDate = getStartOfTimeframe(timeframe);
 
@@ -86,6 +88,11 @@ export async function getLeaderboardData({
     });
 
     for (const u of dbUsers) {
+      if (isSuperAdminEmail(u.email)) {
+        skippedSuperAdminIds.add(u.id);
+        continue;
+      }
+
       const sessionSeconds = u.sessions.reduce(
         (acc, s) => acc + (s.actualDuration || 0),
         0
@@ -137,8 +144,11 @@ export async function getLeaderboardData({
 
   // 2. Identify and resolve current user
   let resolvedCurrentUserId: string | null = null;
+  const isCurrentUserSuperAdmin = Boolean(
+    currentUserId && skippedSuperAdminIds.has(currentUserId)
+  );
 
-  if (currentUserId) {
+  if (currentUserId && !isCurrentUserSuperAdmin) {
     resolvedCurrentUserId = currentUserId;
     if (allUsersMap.has(currentUserId)) {
       const existing = allUsersMap.get(currentUserId)!;
@@ -170,7 +180,7 @@ export async function getLeaderboardData({
         shieldsRepelled: guestStats?.shieldsRepelled ?? 0,
       });
     }
-  } else if (guestStats) {
+  } else if (!currentUserId && guestStats) {
     // Unauthenticated guest user: place their local progress in the ranking
     resolvedCurrentUserId = "guest-local-user";
     const level = guestStats.level ?? 1;

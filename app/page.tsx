@@ -24,6 +24,9 @@ import {
 import { getStoredGamification } from "../lib/gamification/gamification-store";
 import ZenGardenWidget from "../components/gamification/zen-garden-widget";
 import HolidayVisualizer from "../components/gamification/holiday-visualizer";
+import AccountabilityGhost from "../components/gamification/accountability-ghost";
+import LossAversionVault from "../components/gamification/loss-aversion-vault";
+import FocusTelemetryStrip from "../components/cognitive/focus-telemetry-strip";
 import ThemeSelectorPopover from "../components/gamification/theme-selector-popover";
 import { ThemeIcon } from "../components/gamification/theme-icons";
 import {
@@ -46,6 +49,19 @@ import {
 } from "../lib/sound/current-track-store";
 import { sendSpotifyCommand, switchAudioSource } from "../lib/sound/audio-coordinator";
 import { OPEN_SPOTIFY_WIDGET_EVENT } from "../components/spotify/draggable-spotify-widget";
+import {
+	FocusMilestone,
+	getStoredPrimaryAnchor,
+	getStoredFocusGoalCompleted,
+	setStoredPrimaryAnchor,
+	setStoredFocusGoalCompleted,
+	getStoredMilestones,
+	addStoredMilestone,
+	toggleStoredMilestone,
+	updateStoredMilestoneText,
+	removeStoredMilestone,
+	subscribeToFocusSync,
+} from "../lib/focus/focus-store";
 
 const PRESET_IMAGES: Record<AcousticPreset, string> = {
 	rain: "https://images.unsplash.com/photo-1515694346937-94d85e41e6f0?auto=format&fit=crop&w=360&q=80",
@@ -111,11 +127,18 @@ export default function DashboardPage() {
 		return "Classic Flow";
 	}, [visualMode, resolvedVisualMode, activeHoliday]);
 
-	// Focus Goal & Milestone
+	// Focus Goal & Milestones
 	const [primaryAnchor, setPrimaryAnchor] = useState<string>("");
+	const [isGoalCompleted, setIsGoalCompleted] = useState<boolean>(false);
 	const [isEditingAnchor, setIsEditingAnchor] = useState<boolean>(false);
-	const [sessionIntent, setSessionIntent] = useState<string>("");
-	const [isEditingIntent, setIsEditingIntent] = useState<boolean>(false);
+	const [milestones, setMilestones] = useState<FocusMilestone[]>([]);
+	const [isAddingMilestone, setIsAddingMilestone] = useState<boolean>(false);
+	const [newMilestoneText, setNewMilestoneText] = useState<string>("");
+	const [editingMilestoneId, setEditingMilestoneId] = useState<string | null>(
+		null,
+	);
+	const [editingMilestoneText, setEditingMilestoneText] =
+		useState<string>("");
 
 	// Real stats & real blocked distractions
 	const [stats, setStats] = useState<SessionStats>(EMPTY_SESSION_STATS);
@@ -125,13 +148,10 @@ export default function DashboardPage() {
 	const [totalDeflections, setTotalDeflections] = useState<number>(0);
 
 	useEffect(() => {
-		// Load stored goal/intent
-		if (typeof window !== "undefined") {
-			const savedAnchor = localStorage.getItem("dnd_primary_anchor");
-			if (savedAnchor !== null) setPrimaryAnchor(savedAnchor);
-			const savedIntent = localStorage.getItem("dnd_session_intent");
-			if (savedIntent !== null) setSessionIntent(savedIntent);
-		}
+		// Load stored goal & milestones
+		setPrimaryAnchor(getStoredPrimaryAnchor());
+		setIsGoalCompleted(getStoredFocusGoalCompleted());
+		setMilestones(getStoredMilestones());
 
 		const refreshData = () => {
 			setStats(getSessionStats());
@@ -145,14 +165,15 @@ export default function DashboardPage() {
 		window.addEventListener(DEFLECTIONS_UPDATED_EVENT as any, refreshData);
 		window.addEventListener("dnd-blocklist-updated" as any, refreshData);
 
-		const handleAnchor = (e: any) => {
-			if (typeof e.detail === "string") setPrimaryAnchor(e.detail);
-		};
-		const handleIntent = (e: any) => {
-			if (typeof e.detail === "string") setSessionIntent(e.detail);
-		};
-		window.addEventListener("dnd-anchor-updated" as any, handleAnchor);
-		window.addEventListener("dnd-intent-updated" as any, handleIntent);
+		const unsubscribeFocus = subscribeToFocusSync({
+			onFocusGoalChange: (goal) => {
+				setPrimaryAnchor(goal.text);
+				setIsGoalCompleted(goal.completed);
+			},
+			onMilestonesChange: (nextMilestones) => {
+				setMilestones(nextMilestones);
+			},
+		});
 
 		return () => {
 			window.removeEventListener(
@@ -167,29 +188,45 @@ export default function DashboardPage() {
 				"dnd-blocklist-updated" as any,
 				refreshData,
 			);
-			window.removeEventListener(
-				"dnd-anchor-updated" as any,
-				handleAnchor,
-			);
-			window.removeEventListener(
-				"dnd-intent-updated" as any,
-				handleIntent,
-			);
+			unsubscribeFocus();
 		};
 	}, []);
 
 	const handleUpdateAnchor = (val: string) => {
 		setPrimaryAnchor(val);
-		if (typeof window !== "undefined") {
-			localStorage.setItem("dnd_primary_anchor", val);
+		if (!val.trim()) {
+			setIsGoalCompleted(false);
 		}
+		setStoredPrimaryAnchor(val);
 	};
 
-	const handleUpdateIntent = (val: string) => {
-		setSessionIntent(val);
-		if (typeof window !== "undefined") {
-			localStorage.setItem("dnd_session_intent", val);
-		}
+	const handleToggleGoalCompleted = () => {
+		if (!primaryAnchor.trim()) return;
+		const next = !isGoalCompleted;
+		setIsGoalCompleted(next);
+		setStoredFocusGoalCompleted(next);
+	};
+
+	const handleAddMilestone = () => {
+		const trimmed = newMilestoneText.trim();
+		if (!trimmed) return;
+		const updated = addStoredMilestone(trimmed);
+		setMilestones(updated);
+		setNewMilestoneText("");
+	};
+
+	const handleToggleMilestone = (id: string) => {
+		setMilestones(toggleStoredMilestone(id));
+	};
+
+	const handleSaveEditedMilestone = (id: string) => {
+		setMilestones(updateStoredMilestoneText(id, editingMilestoneText));
+		setEditingMilestoneId(null);
+		setEditingMilestoneText("");
+	};
+
+	const handleRemoveMilestone = (id: string) => {
+		setMilestones(removeStoredMilestone(id));
 	};
 
 	// Ambient sound state (Real Web Audio Synth) & Spotify Preferences
@@ -887,19 +924,65 @@ export default function DashboardPage() {
 									}`}
 									style={{ borderColor: activeColor }}
 								/>
-							:	<p
-									onClick={() => setIsEditingAnchor(true)}
-									className={`text-sm font-medium cursor-text hover:opacity-80 transition-opacity ${
-										!primaryAnchor ?
-											"italic text-[#7e8c9f] dark:text-[#64748b]"
-										:	""
-									}`}
-								>
-									{primaryAnchor ||
-										(mode === "focus" ?
-											"Click to set your focus goal..."
-										:	"Take a deep breath and relax...")}
-								</p>
+							:	<div className="flex items-center gap-2.5">
+									{primaryAnchor.trim() && mode === "focus" && (
+										<button
+											type="button"
+											onClick={handleToggleGoalCompleted}
+											aria-label={
+												isGoalCompleted ?
+													"Mark focus goal incomplete"
+												:	"Mark focus goal complete"
+											}
+											className="w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors cursor-pointer"
+											style={{
+												borderColor:
+													isGoalCompleted ?
+														activeColor
+													: isDark ?
+														"rgba(255,255,255,0.28)"
+													:	"rgba(15,23,42,0.25)",
+												backgroundColor:
+													isGoalCompleted ?
+														activeColor
+													:	"transparent",
+												color:
+													isDark && mode === "focus" ?
+														"#00201d"
+													:	"#ffffff",
+											}}
+										>
+											{isGoalCompleted && (
+												<svg
+													className="w-2.5 h-2.5"
+													viewBox="0 0 24 24"
+													fill="none"
+													stroke="currentColor"
+													strokeWidth="3.2"
+													strokeLinecap="round"
+													strokeLinejoin="round"
+												>
+													<polyline points="20 6 9 17 4 12" />
+												</svg>
+											)}
+										</button>
+									)}
+									<p
+										onClick={() => setIsEditingAnchor(true)}
+										className={`text-sm font-medium cursor-text hover:opacity-80 transition-opacity flex-1 ${
+											!primaryAnchor ?
+												"italic text-[#7e8c9f] dark:text-[#64748b]"
+											: isGoalCompleted && mode === "focus" ?
+												"line-through opacity-60"
+											:	""
+										}`}
+									>
+										{primaryAnchor ||
+											(mode === "focus" ?
+												"Click to set your focus goal..."
+											:	"Take a deep breath and relax...")}
+									</p>
+								</div>
 							}
 						</div>
 
@@ -1334,86 +1417,280 @@ export default function DashboardPage() {
 						</div>
 					</div>
 
-					{/* Session Milestone Card */}
+					{/* Session Milestones Card */}
 					<div
-						className={`p-4 rounded-xl border flex items-center justify-between transition-colors ${
+						className={`p-4 rounded-xl border transition-colors ${
 							isDark ?
 								"bg-[#101620] border-[#1d2634] text-[#f1f5f9]"
 							:	"bg-white border-[#e2e8f0] text-[#0f172a] shadow-sm"
 						}`}
 					>
-						<div className="flex items-center gap-3 flex-1 mr-4">
-							<div
-								className="w-7 h-7 rounded-lg flex items-center justify-center transition-colors"
-								style={{
-									backgroundColor:
-										isDark ?
-											colors.containerDark
-										:	colors.container,
-									color: activeColor,
-								}}
-							>
-								<svg
-									className="w-3.5 h-3.5"
-									viewBox="0 0 24 24"
-									fill="none"
-									stroke="currentColor"
-									strokeWidth="2"
-								>
-									<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
-									<line x1="4" y1="22" x2="4" y2="15" />
-								</svg>
-							</div>
-							<div className="flex-1">
+						<div className="flex items-center justify-between gap-3">
+							<div className="flex items-center gap-3 min-w-0">
 								<div
-									className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}
+									className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors"
+									style={{
+										backgroundColor:
+											isDark ?
+												colors.containerDark
+											:	colors.container,
+										color: activeColor,
+									}}
 								>
-									KEY STEP FOR THIS SESSION
-								</div>
-								{isEditingIntent ?
-									<input
-										type="text"
-										placeholder="e.g. Draft the key points before adding finishing touches"
-										value={sessionIntent}
-										onChange={(e) =>
-											handleUpdateIntent(e.target.value)
-										}
-										onBlur={() => setIsEditingIntent(false)}
-										onKeyDown={(e) =>
-											(e.key === "Enter" ||
-												e.key === "Escape") &&
-											setIsEditingIntent(false)
-										}
-										autoFocus
-										className={`w-full bg-transparent text-xs font-medium focus:outline-none border-b mt-0.5 ${
-											isDark ? "text-white" : (
-												"text-[#0f172a]"
-											)
-										}`}
-										style={{ borderColor: activeColor }}
-									/>
-								:	<div
-										onClick={() => setIsEditingIntent(true)}
-										className={`text-xs font-medium truncate mt-0.5 cursor-text ${
-											isDark ? "text-white" : (
-												"text-[#0f172a]"
-											)
-										} ${!sessionIntent ? "italic opacity-60" : ""}`}
+									<svg
+										className="w-3.5 h-3.5"
+										viewBox="0 0 24 24"
+										fill="none"
+										stroke="currentColor"
+										strokeWidth="2"
 									>
-										{sessionIntent ||
-											"Click to add a key milestone or next step..."}
+										<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+										<line x1="4" y1="22" x2="4" y2="15" />
+									</svg>
+								</div>
+								<div className="flex items-center gap-2">
+									<div
+										className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? "text-[#7e8c9f]" : "text-[#64748b]"}`}
+									>
+										SESSION MILESTONES
 									</div>
-								}
+									{milestones.length > 0 && (
+										<span
+											className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
+												isDark ?
+													"bg-white/5 text-[#94a3b8]"
+												:	"bg-slate-100 text-slate-600"
+											}`}
+										>
+											{
+												milestones.filter(
+													(m) => m.completed,
+												).length
+											}
+											/{milestones.length}
+										</span>
+									)}
+								</div>
 							</div>
+
+							<button
+								type="button"
+								onClick={() =>
+									setIsAddingMilestone(!isAddingMilestone)
+								}
+								className="text-xs font-medium transition-colors cursor-pointer flex items-center gap-1"
+								style={{ color: activeColor }}
+							>
+								<span>{isAddingMilestone ? "Done" : "+ Add"}</span>
+							</button>
 						</div>
 
-						<button
-							onClick={() => setIsEditingIntent(!isEditingIntent)}
-							className="text-xs font-medium transition-colors"
-							style={{ color: activeColor }}
-						>
-							Edit
-						</button>
+						{milestones.length > 0 ?
+							<ul className="mt-3 space-y-1.5">
+								{milestones.map((ms) => (
+									<li
+										key={ms.id}
+										className={`group flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg transition-colors ${
+											isDark ?
+												"hover:bg-white/[0.03]"
+											:	"hover:bg-slate-50"
+										}`}
+									>
+										<button
+											type="button"
+											onClick={() =>
+												handleToggleMilestone(ms.id)
+											}
+											aria-label={
+												ms.completed ?
+													"Mark milestone incomplete"
+												:	"Mark milestone complete"
+											}
+											className="w-4 h-4 rounded flex items-center justify-center border shrink-0 transition-colors cursor-pointer"
+											style={{
+												borderColor:
+													ms.completed ?
+														activeColor
+													: isDark ?
+														"rgba(255,255,255,0.22)"
+													:	"rgba(15,23,42,0.22)",
+												backgroundColor:
+													ms.completed ?
+														activeColor
+													:	"transparent",
+												color:
+													isDark && mode === "focus" ?
+														"#00201d"
+													:	"#ffffff",
+											}}
+										>
+											{ms.completed && (
+												<svg
+													className="w-2.5 h-2.5"
+													viewBox="0 0 24 24"
+													fill="none"
+													stroke="currentColor"
+													strokeWidth="3.2"
+													strokeLinecap="round"
+													strokeLinejoin="round"
+												>
+													<polyline points="20 6 9 17 4 12" />
+												</svg>
+											)}
+										</button>
+
+										{editingMilestoneId === ms.id ?
+											<input
+												type="text"
+												value={editingMilestoneText}
+												onChange={(e) =>
+													setEditingMilestoneText(
+														e.target.value,
+													)
+												}
+												onBlur={() =>
+													handleSaveEditedMilestone(
+														ms.id,
+													)
+												}
+												onKeyDown={(e) => {
+													if (e.key === "Enter") {
+														handleSaveEditedMilestone(
+															ms.id,
+														);
+													} else if (
+														e.key === "Escape"
+													) {
+														setEditingMilestoneId(
+															null,
+														);
+														setEditingMilestoneText(
+															"",
+														);
+													}
+												}}
+												autoFocus
+												className={`flex-1 bg-transparent text-xs font-medium focus:outline-none border-b ${
+													isDark ? "text-white" : (
+														"text-[#0f172a]"
+													)
+												}`}
+												style={{
+													borderColor: activeColor,
+												}}
+											/>
+										:	<span
+												onClick={() => {
+													setEditingMilestoneId(
+														ms.id,
+													);
+													setEditingMilestoneText(
+														ms.text,
+													);
+												}}
+												className={`flex-1 text-xs font-medium cursor-text truncate ${
+													ms.completed ?
+														"line-through opacity-50"
+													:	""
+												}`}
+											>
+												{ms.text}
+											</span>
+										}
+
+										<button
+											type="button"
+											onClick={() =>
+												handleRemoveMilestone(ms.id)
+											}
+											aria-label="Remove milestone"
+											className={`opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded transition-opacity cursor-pointer ${
+												isDark ?
+													"text-[#64748b] hover:text-[#f87171]"
+												:	"text-slate-400 hover:text-red-500"
+											}`}
+										>
+											<svg
+												className="w-3.5 h-3.5"
+												viewBox="0 0 24 24"
+												fill="none"
+												stroke="currentColor"
+												strokeWidth="2"
+												strokeLinecap="round"
+												strokeLinejoin="round"
+											>
+												<line
+													x1="18"
+													y1="6"
+													x2="6"
+													y2="18"
+												/>
+												<line
+													x1="6"
+													y1="6"
+													x2="18"
+													y2="18"
+												/>
+											</svg>
+										</button>
+									</li>
+								))}
+							</ul>
+						:	!isAddingMilestone && (
+								<div
+									onClick={() => setIsAddingMilestone(true)}
+									className={`mt-2 pl-10 text-xs font-medium italic opacity-60 cursor-pointer hover:opacity-90 transition-opacity ${
+										isDark ? "text-white" : "text-[#0f172a]"
+									}`}
+								>
+									Click to add a key milestone or next step...
+								</div>
+							)
+						}
+
+						{isAddingMilestone && (
+							<div className="mt-2.5 flex items-center gap-2">
+								<input
+									type="text"
+									placeholder="e.g. Draft the key points before adding finishing touches"
+									value={newMilestoneText}
+									onChange={(e) =>
+										setNewMilestoneText(e.target.value)
+									}
+									onKeyDown={(e) => {
+										if (e.key === "Enter") {
+											e.preventDefault();
+											handleAddMilestone();
+										} else if (e.key === "Escape") {
+											setIsAddingMilestone(false);
+											setNewMilestoneText("");
+										}
+									}}
+									autoFocus
+									className={`flex-1 bg-transparent text-xs font-medium focus:outline-none border-b py-1 ${
+										isDark ?
+											"text-white placeholder:text-[#64748b]"
+										:	"text-[#0f172a] placeholder:text-slate-400"
+									}`}
+									style={{ borderColor: activeColor }}
+								/>
+								<button
+									type="button"
+									onClick={handleAddMilestone}
+									disabled={!newMilestoneText.trim()}
+									className="text-xs font-semibold px-2.5 py-1 rounded-lg transition-opacity disabled:opacity-40 cursor-pointer"
+									style={{
+										backgroundColor:
+											isDark ?
+												colors.containerDark
+											:	colors.container,
+										color: activeColor,
+									}}
+								>
+									Add
+								</button>
+							</div>
+						)}
 					</div>
 				</div>
 
@@ -1846,6 +2123,15 @@ export default function DashboardPage() {
 							"You're building an amazing daily habit!"
 						:	"Complete a focus session today to start your streak!"}
 					</p>
+				</div>
+			</div>
+
+			{/* Real-Time Cognitive Load, Flow State, Accountability Ghost & Loss Aversion Vault */}
+			<div className="flex flex-col gap-4">
+				<FocusTelemetryStrip />
+				<div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+					<AccountabilityGhost />
+					<LossAversionVault />
 				</div>
 			</div>
 		</main>

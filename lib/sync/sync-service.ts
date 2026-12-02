@@ -15,7 +15,13 @@ import {
   SPOTIFY_PREFS_UPDATED_EVENT,
 } from "../spotify/spotify-store";
 import { CURRENT_TRACK_UPDATED_EVENT, DEFAULT_TRACK_INFO } from "../sound/current-track-store";
-import { getStoredGamification, saveStoredGamification } from "../gamification/gamification-store";
+import {
+  getStoredGamification,
+  saveStoredGamification,
+  getStakeVaultState,
+  STAKE_VAULT_STORAGE_KEY,
+  STAKE_VAULT_UPDATED_EVENT,
+} from "../gamification/gamification-store";
 import {
   SyncPayload,
   SerializedShortcut,
@@ -55,9 +61,32 @@ export function gatherLocalState(): SyncPayload {
 
   const primaryAnchor = typeof window !== "undefined" ? localStorage.getItem("dnd_primary_anchor") || "" : "";
   const sessionIntent = typeof window !== "undefined" ? localStorage.getItem("dnd_session_intent") || "" : "";
+  let milestones: any[] = [];
+  if (typeof window !== "undefined") {
+    try {
+      const rawMilestones = localStorage.getItem("dnd_session_milestones");
+      if (rawMilestones) {
+        const parsed = JSON.parse(rawMilestones);
+        if (Array.isArray(parsed)) milestones = parsed;
+      }
+    } catch {}
+  }
   const visualMode = typeof window !== "undefined" ? localStorage.getItem("dnd_visual_mode") || "classic" : "classic";
   const shortcutsEnabled = typeof window !== "undefined" ? localStorage.getItem("dnd-shortcuts-enabled") !== "false" : true;
   const spotifyPrefs = getStoredSpotifyPreferences();
+  const stakeVault = typeof window !== "undefined" ? getStakeVaultState() : undefined;
+  let intentWhitelist: string[] | undefined = undefined;
+  if (typeof window !== "undefined") {
+    try {
+      const rawWhitelist = localStorage.getItem("dnd_intent_whitelist_reasons");
+      if (rawWhitelist) {
+        const parsed = JSON.parse(rawWhitelist);
+        if (Array.isArray(parsed)) {
+          intentWhitelist = parsed.map((r) => String(r).toLowerCase().trim()).filter(Boolean);
+        }
+      }
+    } catch {}
+  }
   const rawLogs = typeof window !== "undefined" ? getDeflectionLogs().slice(0, 100) : [];
   const deflectionLogs: DeflectionLogPayload[] = rawLogs.map((l) => ({
     id: l.id,
@@ -83,10 +112,13 @@ export function gatherLocalState(): SyncPayload {
     gamification: getStoredGamification(),
     primaryAnchor,
     sessionIntent,
+    milestones,
     visualMode,
     shortcutsEnabled,
     spotifyPrefs,
     deflectionLogs,
+    intentWhitelist,
+    stakeVault,
     exportedAt: new Date().toISOString(),
     version: "1.0.0",
   };
@@ -130,7 +162,8 @@ export function sanitizeSyncPayload(data: any): Partial<SyncPayload> {
       autoStartBreaks: Boolean(data.settings.autoStartBreaks),
       autoStartFocus: Boolean(data.settings.autoStartFocus),
       strictBlocking: data.settings.strictBlocking === "SUSPEND" ? "SUSPEND" : "STRICT",
-      lockSettingsDuringFocus: Boolean(data.settings.lockSettingsDuringFocus),
+      lockSettingsDuringFocus: data.settings.lockSettingsDuringFocus !== false,
+      adaptiveIntervals: Boolean(data.settings.adaptiveIntervals),
       acousticPreset: typeof data.settings.acousticPreset === "string" ? data.settings.acousticPreset : "rain",
       bgAmbienceVolume: typeof data.settings.bgAmbienceVolume === "number" ? Math.min(100, Math.max(0, data.settings.bgAmbienceVolume)) : 65,
       completionChime: Boolean(data.settings.completionChime),
@@ -204,6 +237,21 @@ export function sanitizeSyncPayload(data: any): Partial<SyncPayload> {
   if (typeof data.sessionIntent === "string") sanitized.sessionIntent = data.sessionIntent;
   if (typeof data.visualMode === "string") sanitized.visualMode = data.visualMode;
   if (typeof data.shortcutsEnabled === "boolean") sanitized.shortcutsEnabled = data.shortcutsEnabled;
+
+  if (Array.isArray(data.intentWhitelist)) {
+    sanitized.intentWhitelist = data.intentWhitelist
+      .map((r: any) => String(r).toLowerCase().trim())
+      .filter(Boolean);
+  }
+
+  if (data.stakeVault && typeof data.stakeVault === "object") {
+    sanitized.stakeVault = {
+      activeStakeXp: typeof data.stakeVault.activeStakeXp === "number" ? Math.max(0, data.stakeVault.activeStakeXp) : 0,
+      totalStakeWon: typeof data.stakeVault.totalStakeWon === "number" ? Math.max(0, data.stakeVault.totalStakeWon) : 0,
+      totalStakeLost: typeof data.stakeVault.totalStakeLost === "number" ? Math.max(0, data.stakeVault.totalStakeLost) : 0,
+      lastOutcome: data.stakeVault.lastOutcome || null,
+    };
+  }
 
   if (data.spotifyPrefs && typeof data.spotifyPrefs === "object") {
     const sp = data.spotifyPrefs;
@@ -370,6 +418,19 @@ export function applyStateToDevice(rawPayload: Partial<SyncPayload>): void {
       window.dispatchEvent(new CustomEvent("dnd-intent-updated", { detail: payload.sessionIntent }));
     }
   }
+  if (Array.isArray(payload.milestones) && payload.milestones.length > 0) {
+    const rawLocalMs = localStorage.getItem("dnd_session_milestones");
+    let hasLocalMs = false;
+    try {
+      const parsed = rawLocalMs ? JSON.parse(rawLocalMs) : [];
+      hasLocalMs = Array.isArray(parsed) && parsed.length > 0;
+    } catch {}
+    if (!hasLocalMs) {
+      localStorage.setItem("dnd_session_milestones", JSON.stringify(payload.milestones));
+      localStorage.setItem("dnd_session_milestones_updated_at", String(Date.now()));
+      window.dispatchEvent(new CustomEvent("dnd-milestones-updated", { detail: payload.milestones }));
+    }
+  }
 
   // 9. Visualizer Theme
   if (typeof payload.visualMode === "string" && payload.visualMode) {
@@ -412,6 +473,34 @@ export function applyStateToDevice(rawPayload: Partial<SyncPayload>): void {
     }
     mergedLogs.sort((a, b) => b.timestamp - a.timestamp);
     saveStoredDeflectionLogs(mergedLogs.slice(0, 100));
+  }
+
+  // 12. Intent-Based Blocking Whitelist
+  if (Array.isArray(payload.intentWhitelist) && payload.intentWhitelist.length > 0) {
+    try {
+      const clean = payload.intentWhitelist.map((r) => String(r).toLowerCase().trim()).filter(Boolean);
+      if (clean.length > 0) {
+        localStorage.setItem("dnd_intent_whitelist_reasons", JSON.stringify(clean));
+      }
+    } catch {}
+  }
+
+  // 13. Focus Challenge (Loss Aversion Vault)
+  if (payload.stakeVault && typeof payload.stakeVault === "object") {
+    try {
+      const currentVault = getStakeVaultState();
+      const nextVault = {
+        activeStakeXp:
+          typeof payload.stakeVault.activeStakeXp === "number"
+            ? Math.max(0, payload.stakeVault.activeStakeXp)
+            : currentVault.activeStakeXp,
+        totalStakeWon: Math.max(currentVault.totalStakeWon, Number(payload.stakeVault.totalStakeWon || 0)),
+        totalStakeLost: Math.max(currentVault.totalStakeLost, Number(payload.stakeVault.totalStakeLost || 0)),
+        lastOutcome: payload.stakeVault.lastOutcome || currentVault.lastOutcome || null,
+      };
+      localStorage.setItem(STAKE_VAULT_STORAGE_KEY, JSON.stringify(nextVault));
+      window.dispatchEvent(new CustomEvent(STAKE_VAULT_UPDATED_EVENT, { detail: nextVault }));
+    } catch {}
   }
 
   localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
@@ -550,6 +639,15 @@ export function mergeLocalWithCloud(
     shortcutsEnabled: local.shortcutsEnabled ?? cloud.shortcutsEnabled,
     spotifyPrefs: { ...(cloud.spotifyPrefs || {}), ...(local.spotifyPrefs || {}) },
     deflectionLogs: mergedLogs.slice(0, 100),
+    intentWhitelist: local.intentWhitelist && local.intentWhitelist.length > 0 ? local.intentWhitelist : cloud.intentWhitelist,
+    stakeVault: local.stakeVault || cloud.stakeVault
+      ? {
+          activeStakeXp: local.stakeVault?.activeStakeXp ?? cloud.stakeVault?.activeStakeXp ?? 0,
+          totalStakeWon: Math.max(local.stakeVault?.totalStakeWon || 0, cloud.stakeVault?.totalStakeWon || 0),
+          totalStakeLost: Math.max(local.stakeVault?.totalStakeLost || 0, cloud.stakeVault?.totalStakeLost || 0),
+          lastOutcome: local.stakeVault?.lastOutcome || cloud.stakeVault?.lastOutcome || null,
+        }
+      : undefined,
     exportedAt: new Date().toISOString(),
     version: "1.0.0",
   };

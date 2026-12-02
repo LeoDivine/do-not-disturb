@@ -35,6 +35,7 @@ export type ExtensionMessageType =
   | "DND_SYNC_SESSION"
   | "DND_STOP_SESSION"
   | "DND_UPDATE_BLOCKLIST"
+  | "DND_ALLOW_INTENT_PASS"
   | "DND_ACK";
 
 export interface PingMessage {
@@ -68,12 +69,37 @@ export interface UpdateBlocklistMessage {
   domains: BlockTarget[];
 }
 
+export interface AllowIntentPassMessage {
+  type: "DND_ALLOW_INTENT_PASS";
+  requestId: string;
+  domain: string;
+  reason: string;
+  durationMinutes?: number;
+}
+
 export type WebToExtensionMessage =
   | PingMessage
   | GetStatusMessage
   | SyncSessionMessage
   | StopSessionMessage
-  | UpdateBlocklistMessage;
+  | UpdateBlocklistMessage
+  | AllowIntentPassMessage;
+
+export interface CognitiveLoadStatus {
+  score: number;
+  level: "optimal" | "elevated" | "overload";
+  tabCount: number;
+  switchesLast5Min: number;
+  avgDwellSeconds: number;
+}
+
+export interface FlowStateStatus {
+  state: "deep_flow" | "focused" | "distracted" | "idle";
+  streakSeconds: number;
+  keyEventsPerMin: number;
+  mouseMovesPerMin: number;
+  protectedAutomatically: boolean;
+}
 
 export interface ExtensionStatusResponse {
   type: "DND_STATUS_RESPONSE";
@@ -84,6 +110,8 @@ export interface ExtensionStatusResponse {
   activeSession: ActiveSessionPayload | null;
   ruleCount: number;
   blockedDomains: string[];
+  cognitiveLoad?: CognitiveLoadStatus;
+  flowState?: FlowStateStatus;
 }
 
 export interface ExtensionAckResponse {

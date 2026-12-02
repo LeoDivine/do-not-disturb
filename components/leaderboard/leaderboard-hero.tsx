@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useTheme } from "../../context/theme-context";
 import { useTimer } from "../../context/timer-context";
 import { LeaderboardEntry, LeaderboardResponse } from "../../lib/leaderboard/types";
@@ -16,6 +16,7 @@ export default function LeaderboardHero({
 }: LeaderboardHeroProps) {
   const { isDark } = useTheme();
   const { activeColor } = useTimer();
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
 
   const { firstPlace, currentUser, userAbove, totalParticipants } = data;
   const isUserFirst = currentUser?.rank === 1;
@@ -24,11 +25,15 @@ export default function LeaderboardHero({
     if (!entry) return null;
     const initial = (entry.name || "U")[0].toUpperCase();
 
-    if (entry.avatarUrl) {
+    if (entry.avatarUrl && !failedAvatars[entry.avatarUrl]) {
       return (
         <img
           src={entry.avatarUrl}
           alt={entry.name}
+          referrerPolicy="no-referrer"
+          onError={() =>
+            setFailedAvatars((prev) => ({ ...prev, [entry.avatarUrl!]: true }))
+          }
           className={`${size} rounded-full object-cover shrink-0`}
         />
       );

@@ -12,7 +12,8 @@ export const DEFAULT_SETTINGS: UserSettingsPayload = {
   autoStartBreaks: true,
   autoStartFocus: false,
   strictBlocking: "STRICT",
-  lockSettingsDuringFocus: false,
+  lockSettingsDuringFocus: true,
+  adaptiveIntervals: false,
   acousticPreset: "rain",
   bgAmbienceVolume: 65,
   completionChime: true,
@@ -67,6 +68,10 @@ export function getStoredSettings(): UserSettingsPayload {
         typeof parsed.lockSettingsDuringFocus === "boolean"
           ? parsed.lockSettingsDuringFocus
           : Boolean(DEFAULT_SETTINGS.lockSettingsDuringFocus),
+      adaptiveIntervals:
+        typeof parsed.adaptiveIntervals === "boolean"
+          ? parsed.adaptiveIntervals
+          : Boolean(DEFAULT_SETTINGS.adaptiveIntervals),
       acousticPreset:
         typeof parsed.acousticPreset === "string" && [
           "rain", "binaural", "space", "campfire", "cafe", "waves",

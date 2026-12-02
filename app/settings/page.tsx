@@ -51,6 +51,12 @@ export default function SettingsPage() {
   const [lockSettingsDuringFocus, setLockSettingsDuringFocus] = useState<boolean>(
     Boolean(DEFAULT_SETTINGS.lockSettingsDuringFocus)
   );
+  const [adaptiveIntervals, setAdaptiveIntervals] = useState<boolean>(
+    Boolean(DEFAULT_SETTINGS.adaptiveIntervals)
+  );
+  const [intentWhitelistInput, setIntentWhitelistInput] = useState<string>(
+    "research, documentation, docs, work, debug, tutorial, reference, learning, study"
+  );
   const [lockAlert, setLockAlert] = useState<string | null>(null);
   const [acousticPreset, setAcousticPreset] = useState<AcousticPreset>(DEFAULT_SETTINGS.acousticPreset as AcousticPreset);
   const [bgAmbience, setBgAmbience] = useState<number>(DEFAULT_SETTINGS.bgAmbienceVolume);
@@ -160,6 +166,16 @@ export default function SettingsPage() {
     setAutoStartFocus(initial.autoStartFocus);
     setStrictBlocking(initial.strictBlocking === "SUSPEND" ? "suspend" : "strict");
     setLockSettingsDuringFocus(Boolean(initial.lockSettingsDuringFocus));
+    setAdaptiveIntervals(Boolean(initial.adaptiveIntervals));
+    try {
+      const rawReasons = localStorage.getItem("dnd_intent_whitelist_reasons");
+      if (rawReasons) {
+        const parsedReasons = JSON.parse(rawReasons);
+        if (Array.isArray(parsedReasons) && parsedReasons.length > 0) {
+          setIntentWhitelistInput(parsedReasons.join(", "));
+        }
+      }
+    } catch {}
     setAcousticPreset(initial.acousticPreset as AcousticPreset);
     setBgAmbience(initial.bgAmbienceVolume);
     setCompletionChime(initial.completionChime);
@@ -182,6 +198,7 @@ export default function SettingsPage() {
       const nextStrict = newSettings.strictBlocking === "SUSPEND" ? "suspend" : "strict";
       setStrictBlocking((prev) => (prev !== nextStrict ? nextStrict : prev));
       setLockSettingsDuringFocus((prev) => (prev !== Boolean(newSettings.lockSettingsDuringFocus) ? Boolean(newSettings.lockSettingsDuringFocus) : prev));
+      setAdaptiveIntervals((prev) => (prev !== Boolean(newSettings.adaptiveIntervals) ? Boolean(newSettings.adaptiveIntervals) : prev));
       setAcousticPreset((prev) => (prev !== newSettings.acousticPreset ? (newSettings.acousticPreset as AcousticPreset) : prev));
       setBgAmbience((prev) => (prev !== newSettings.bgAmbienceVolume ? newSettings.bgAmbienceVolume : prev));
       setCompletionChime((prev) => (prev !== newSettings.completionChime ? newSettings.completionChime : prev));
@@ -212,6 +229,7 @@ export default function SettingsPage() {
       autoStartFocus,
       strictBlocking: (strictBlocking === "strict" ? "STRICT" : "SUSPEND") as "STRICT" | "SUSPEND",
       lockSettingsDuringFocus,
+      adaptiveIntervals,
       acousticPreset,
       bgAmbienceVolume: bgAmbience,
       completionChime,
@@ -226,6 +244,7 @@ export default function SettingsPage() {
     autoStartFocus,
     strictBlocking,
     lockSettingsDuringFocus,
+    adaptiveIntervals,
     acousticPreset,
     bgAmbience,
     completionChime,
@@ -736,6 +755,76 @@ export default function SettingsPage() {
                 </button>
               </div>
 
+              {/* Adaptive Pomodoro Intervals */}
+              <div className="flex items-center justify-between pt-4">
+                <div>
+                  <h3 className="text-xs font-semibold text-[#0f172a] dark:text-white">
+                    Smart Session Lengths
+                  </h3>
+                  <p className="text-[11px] mt-0.5 text-[#64748b] dark:text-[#7e8c9f]">
+                    Automatically adjusts your focus &amp; break times based on how recent sessions went
+                  </p>
+                </div>
+                <button
+                  onClick={() => {
+                    if (isSettingsLocked) {
+                      setLockAlert("Focus Lock is active. Settings cannot be modified until your session ends.");
+                      return;
+                    }
+                    setAdaptiveIntervals(!adaptiveIntervals);
+                  }}
+                  disabled={isSettingsLocked}
+                  aria-label="Toggle adaptive Pomodoro intervals"
+                  className={`w-11 h-6 rounded-xl transition-all duration-200 relative flex items-center p-0.5 focus-visible:ring-2 focus-visible:outline-none bg-[#cbd5e1] dark:bg-[#1c2432] ${
+                    isSettingsLocked ? "opacity-50 cursor-not-allowed" : "cursor-pointer active:scale-95"
+                  }`}
+                  style={{
+                    backgroundColor: adaptiveIntervals ? activeColor : undefined,
+                    outlineColor: activeColor,
+                  }}
+                >
+                  <span
+                    className={`w-5 h-5 rounded-lg transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                      adaptiveIntervals
+                        ? isDark
+                          ? "translate-x-5 bg-[#0c1017]"
+                          : "translate-x-5 bg-white shadow-sm"
+                        : "translate-x-0 bg-[#7e8c9f] dark:bg-[#7e8c9f]"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Intent-Based Blocking Whitelist */}
+              <div className="pt-4">
+                <h3 className="text-xs font-semibold text-[#0f172a] dark:text-white">
+                  Allowed Work Reasons
+                </h3>
+                <p className="text-[11px] mt-0.5 mb-2 text-[#64748b] dark:text-[#7e8c9f]">
+                  Words that let you unlock a blocked site for 10 minutes when you genuinely need it (separated by commas)
+                </p>
+                <input
+                  type="text"
+                  value={intentWhitelistInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setIntentWhitelistInput(val);
+                    try {
+                      const list = val
+                        .split(",")
+                        .map((s) => s.trim().toLowerCase())
+                        .filter(Boolean);
+                      localStorage.setItem("dnd_intent_whitelist_reasons", JSON.stringify(list));
+                    } catch {}
+                  }}
+                  className={`w-full px-3 py-2 rounded-xl text-xs border focus:outline-none ${
+                    isDark
+                      ? "bg-[#0b0f17] border-[#1d2634] text-white"
+                      : "bg-[#f8fafc] border-[#cbd5e1] text-[#0f172a]"
+                  }`}
+                />
+              </div>
+
               {/* Item 2: Auto-start Next Focus Session */}
               <div className="flex items-center justify-between pt-4">
                 <div>
@@ -1078,16 +1167,7 @@ export default function SettingsPage() {
                         ? `${userPlaylists.length} personal ${userPlaylists.length === 1 ? "playlist" : "playlists"} available`
                         : "Spotify connected"
                     ) : (
-                      <>
-                        Calm instrumental music ready for focus ·{" "}
-                        <Link
-                          href="/connected-apps"
-                          className="underline hover:opacity-80"
-                          style={{ color: activeColor }}
-                        >
-                          Connect Spotify
-                        </Link>
-                      </>
+                      "Calm instrumental music ready for focus"
                     )}
                   </p>
                 </div>

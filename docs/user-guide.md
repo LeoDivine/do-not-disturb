@@ -140,9 +140,15 @@ Reaching specific level milestones unlocks new procedural Web Audio soundscapes 
 - **Zen Wind** (Unlocks at **Level 5**): Canopy breeze with soft harmonic overtones.
 
 ### 5.5 Focus Milestones & Badges
-Visit `/statistics#achievements` to track 15 milestones across Focus, Deflection, Daily Habits, and Lifetime Mastery.
+Visit `/statistics#achievements` to track 33 milestones across Focus, Deflection, Daily Habits, and Lifetime Mastery.
 
-### 5.6 Cloud Synchronization for Flow XP & Sanctuary State
+### 5.6 Community Leaderboard
+Visit `/leaderboard` to see your standing in the community across Flow XP, Focus Hours, and Habit Streaks:
+- **Relative Context**: View the #1 Flow Leader alongside the practitioners immediately above and below your current rank—even when using the app as an offline/local guest.
+- **Calm Competition**: Rankings update reactively as you complete focus sessions and earn XP without intrusive notifications.
+- For more details, see the [Community Leaderboard Guide](leaderboard-guide.md).
+
+### 5.7 Cloud Synchronization for Flow XP & Sanctuary State
 When signed in, all gamification state—including your current Level, Flow XP, Rest Day tokens, deflection shields absorbed, and unlocked achievement badges—automatically syncs to PostgreSQL through the `/api/sync` service. If you work on multiple computers, your progress reconciles automatically without ever losing XP.
 
 ---
@@ -208,3 +214,33 @@ When opening Do Not Disturb for the first time, a gentle, minimalist walkthrough
 - **Serene Minimalism**: Designed strictly without loud badges, pills, or gamified banners, adhering to the Serene Focus aesthetic.
 - **Step-by-Step Overview**: Explains focus rhythms, acoustic soundscapes, distraction deflection shields, and mindful streak momentum.
 - **Replay Anytime**: You can restart or review the tour at any point by clicking **Platform Tour** in the footer, opening the user menu, or choosing **Take Platform Tour** in **Settings** (`/settings`).
+
+---
+
+## 10. Clean New Tab & Session Milestones
+
+With the companion browser extension installed, every new browser tab becomes a distraction-free **Clean New Tab** workspace:
+- **Primary Focus Anchor & Milestones**: Set your main goal for the day and break it down into checkable **Session Milestones**. Changes sync immediately across all open web app tabs, the New Tab page, and your cloud account.
+- **Direct Timer Controls**: Start, pause, resume, or stop focus sessions directly from the New Tab ring without switching tabs.
+- **Visual Customization**: Toggle curated nature scenery, inspirational quotes, 12h/24h clock format, and Light/Dark theme from the bottom-right settings popover.
+
+---
+
+## 11. Offline Mode & Connectivity Resilience
+
+Do Not Disturb is local-first by design:
+- If your internet connection drops, a subtle **Offline Banner** appears at the top of the interface to let you know your sessions, blocklist, and Flow XP continue saving locally.
+- You can manually trigger a connectivity re-check or dismiss the banner at any time.
+- As soon as your connection returns, any local changes automatically reconcile with your cloud account in PostgreSQL.
+
+---
+
+## 12. Smart Focus, Social Challenges & Insights
+
+- **Lock Settings During Focus (Enabled by Default)**: Prevents changing timer durations or blocking rules mid-session so you stay committed. Can be toggled in **Settings** (`/settings`) when idle.
+- **Smart Session Lengths**: Toggle **Smart Session Lengths** in `/settings` to let Do Not Disturb automatically adjust your focus and break durations based on your recent completion rate and distraction frequency.
+- **Need This for Work? (Allowed Work Reasons)**: On `/blocked`, click **Need this for work?** and enter a reason matching your **Allowed Work Reasons** list (configurable in `/settings`) to unlock the site for 10 minutes without stopping your session.
+- **Adaptive Soundscapes**: Procedural Web Audio soundscapes automatically warm up during deep focus/flow and brighten during short and long breaks.
+- **Mental Space & Current Pace**: With the companion extension installed, the dashboard shows your live open-tab load (`Calm & Clear`, `Getting Busy`, `Overloaded`) and focus rhythm (`In the Zone`, `Steady Focus`).
+- **Live Focus Race & Focus Challenge**: Race a community rival (or invite a friend to race your pace) and bet XP on finishing your session—or send a **Challenge Friend** link to track each other's outcomes.
+- **Statistics & Weekly Recap (`/statistics`)**: View your **Daily Habit Chain**, **Your Top Distractions**, **When You Focus Best**, and download a shareable PNG **Weekly Recap** card.

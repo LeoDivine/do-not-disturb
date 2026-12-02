@@ -110,8 +110,11 @@ export function isPresetUnlocked(
 	return level >= info.unlockLevel;
 }
 
+export type FocusSoundProfile = "focus" | "flow" | "shortBreak" | "longBreak";
+
 interface ActiveSoundNodes {
 	masterGain: GainNode;
+	stateFilter: BiquadFilterNode;
 	stopNodes: () => void;
 }
 
@@ -120,6 +123,7 @@ class SoundSynthesizer {
 	private activePreset: AcousticPreset | null = null;
 	private activeNodes: ActiveSoundNodes | null = null;
 	private currentVolumePercent: number = 65;
+	private currentFocusProfile: FocusSoundProfile = "focus";
 
 	private getContext(): AudioContext {
 		if (typeof window === "undefined") {
@@ -868,11 +872,21 @@ class SoundSynthesizer {
 				}
 			}
 
-			// Build new master gain node with gentle fade-in
+			// Build new master gain node + adaptive state filter with gentle fade-in
 			const masterGain = ctx.createGain();
 			masterGain.gain.setValueAtTime(0.0001, ctx.currentTime);
 			masterGain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
-			masterGain.connect(ctx.destination);
+
+			const stateFilter = ctx.createBiquadFilter();
+			stateFilter.type = "lowpass";
+			stateFilter.Q.setValueAtTime(0.7, ctx.currentTime);
+			stateFilter.frequency.setValueAtTime(
+				this.getProfileCutoffHz(this.currentFocusProfile),
+				ctx.currentTime,
+			);
+
+			masterGain.connect(stateFilter);
+			stateFilter.connect(ctx.destination);
 
 			let stopNodes: () => void;
 			switch (preset) {
@@ -913,6 +927,7 @@ class SoundSynthesizer {
 			this.activePreset = preset;
 			this.activeNodes = {
 				masterGain,
+				stateFilter,
 				stopNodes,
 			};
 
@@ -920,6 +935,39 @@ class SoundSynthesizer {
 		} catch (err) {
 			console.error("Failed to play acoustic preset:", err);
 			return false;
+		}
+	}
+
+	private getProfileCutoffHz(profile: FocusSoundProfile): number {
+		switch (profile) {
+			case "flow":
+				return 1100; // Deepest, warmest soundscape in flow
+			case "focus":
+				return 1850; // Focused warmth
+			case "shortBreak":
+				return 4800; // Lighter, brighter break tone
+			case "longBreak":
+				return 8500; // Open, airy rest tone
+			default:
+				return 2200;
+		}
+	}
+
+	/**
+	 * Smoothly shifts the procedural soundscape timbre based on focus/break/flow state
+	 */
+	public setFocusStateProfile(profile: FocusSoundProfile): void {
+		this.currentFocusProfile = profile;
+		if (!this.activeNodes || !this.ctx) return;
+		try {
+			const cutoff = this.getProfileCutoffHz(profile);
+			this.activeNodes.stateFilter.frequency.setTargetAtTime(
+				cutoff,
+				this.ctx.currentTime,
+				0.35,
+			);
+		} catch (err) {
+			console.warn("Could not shift soundscape profile:", err);
 		}
 	}
 

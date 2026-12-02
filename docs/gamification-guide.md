@@ -45,7 +45,7 @@ flowchart TD
     subgraph Unlocks ["Progression Rewards"]
         LevelRanks["Flow Levels & Titles (Lv. 1 - 50+)"]
         Soundscapes["Procedural Audio: Ocean Tides (Lv. 3), Zen Wind (Lv. 5)"]
-        Milestones["15 Focus Milestones (Statistics Page)"]
+        Milestones["33 Focus Milestones (Statistics Page)"]
         RestTokens["Compassionate Rest Tokens"]
     end
 
@@ -156,7 +156,7 @@ Milestone levels unlock new offline procedural soundscapes synthesized directly 
 
 ## 7. Milestones & Achievements Catalog
 
-The platform tracks 28 focus milestones across 4 distinct categories:
+The platform tracks 33 focus milestones across 4 distinct categories (11 Focus, 7 Deflection, 8 Habits/Streak, 7 Mastery):
 
 | ID | Title | Category | Requirement | Reward |
 | :--- | :--- | :--- | :--- | :--- |
@@ -195,6 +195,8 @@ The platform tracks 28 focus milestones across 4 distinct categories:
 | `level_10_ascendant`| **Deep Work Architect** | Mastery | Ascend to Flow Level 10 | $+400\text{ XP}$ |
 
 All milestones are browsable with live progress bars at `/statistics#achievements`.
+
+> **Community Leaderboard:** Your Flow XP, Focus Hours, and Habit Streaks also power your placement on the [Community Leaderboard](leaderboard-guide.md) at `/leaderboard`, with calm relative competitor cards for both signed-in users and local guests.
 
 ---
 
@@ -248,3 +250,15 @@ model UserAchievement {
 - **Bi-Directional Cloud Sync (`/api/sync`)**:
   - **Payload Structure**: Transmitted under the `gamification` field in `SyncPayload` (`lib/sync/sync-types.ts`).
   - **Reconciliation Engine**: Merged via `mergeLocalWithCloud` in `lib/sync/sync-service.ts` and upserted in `/api/sync` (both GET and POST), `/api/auth/login`, and `/api/auth/register`. If a user focuses offline or across multiple machines, the system applies maximum-progress resolution (`max(local.totalXp, cloud.totalXp)`, `max(local.level, cloud.level)`), takes the union of all unlocked achievement badges, and preserves the highest count of Rest Day tokens and shielded deflections.
+
+---
+
+## 9. Social Challenges, Live Races & Habit Chain
+
+1. **Live Focus Race / Beat Your Best Day** (`components/gamification/accountability-ghost.tsx`):
+   - **Head-to-Head VS Matchup**: Toggle between **Rival** (racing the community member directly above you on `/api/leaderboard` or a friend via an **Invite** deep-link `/?rivalId=...&raceName=...&raceMins=...`) and **My Best** (racing your own highest-minute focus day).
+2. **Focus Challenge** (`components/gamification/loss-aversion-vault.tsx`):
+   - **XP Betting**: Lock in `25 XP`, `50 XP`, or `100 XP` before starting a focus session (`setSessionStake`). Completing the session doubles the bet; quitting early deducts it (`resolveSessionStake`).
+   - **Friend Challenges (`/api/challenges`)**: Signed-in users can click **Challenge Friend** to create a persisted challenge link (`/?challengeId=...`); logged-out users are prompted to sign in first. Recipients can accept even with `0 XP` via challenge credit, and their completion or early quit automatically updates the sender's **Sent Challenges** feed.
+3. **Daily Habit Chain (Streak DNA)** (`components/gamification/streak-dna-widget.tsx`):
+   - Visualizes streak continuity as a generative SVG helix on `/statistics` that degrades/fractures when a streak is broken and regenerates on the next completed session.

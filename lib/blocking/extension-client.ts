@@ -315,6 +315,36 @@ class ExtensionClient {
     }
   }
 
+  /**
+   * Grant a temporary intent-based pass for a blocked domain
+   */
+  public async allowIntentPass(
+    domain: string,
+    reason: string,
+    durationMinutes = 10
+  ): Promise<ExtensionAckResponse> {
+    try {
+      return await this.sendMessage<ExtensionAckResponse>(
+        {
+          type: "DND_ALLOW_INTENT_PASS",
+          requestId: `intent_${Date.now()}`,
+          domain,
+          reason,
+          durationMinutes,
+        },
+        3000
+      );
+    } catch (err: any) {
+      return {
+        type: "DND_ACK",
+        requestId: "err",
+        success: false,
+        appliedRulesCount: 0,
+        error: err.message,
+      };
+    }
+  }
+
   public getConnectionState(): ConnectionState {
     return this.connectionState;
   }

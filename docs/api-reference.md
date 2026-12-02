@@ -222,8 +222,19 @@ Fetches all user data from PostgreSQL, including blocklists, shortcuts, settings
     "pauseOnBreak": true,
     "lastPlayedTrackUri": null
   },
+  "primaryAnchor": "Finish presentation slides",
+  "sessionIntent": "Draft executive summary",
+  "milestones": [
+    {
+      "id": "ms_1730000000000",
+      "text": "Draft executive summary",
+      "completed": false,
+      "createdAt": 1730000000000
+    }
+  ],
+  "visualMode": "classic",
+  "shortcutsEnabled": true,
   "sessions": []
-}
 }
 ```
 
@@ -788,4 +799,41 @@ Computes real-time rankings across all participants based on focus XP, deep work
   }
 }
 ```
+
+---
+
+## 9. Friend Focus Challenges (`/api/challenges`)
+
+Creates, fetches, and resolves head-to-head XP Focus Challenges stored in the database (`UserShortcut` metadata keys prefixed with `__challenge_`).
+
+### 9.1 Fetch Challenge(s)
+- **Method**: `GET`
+- **Path**: `/api/challenges` (or `/api/challenges?id=<challengeId>`)
+- **Behavior**:
+  - When `id` is provided, returns `{ success: true, challenge }` for that specific challenge link.
+  - Without `id`, returns `{ success: true, challenges: [...] }` listing the signed-in user's recent sent challenges.
+
+### 9.2 Create Challenge (Auth Required)
+- **Method**: `POST`
+- **Path**: `/api/challenges`
+- **Auth**: Requires an authenticated user (`401 Unauthorized` if signed out).
+- **Body**: `{ "betXp": 50, "challengerName": "Alex" }`
+- **Response**: `{ "success": true, "challenge": { "id": "ch_...", "betXp": 50, "status": "pending", ... } }`
+
+### 9.3 Accept or Resolve Challenge
+- **Method**: `PATCH`
+- **Path**: `/api/challenges`
+- **Body**: `{ "id": "ch_...", "action": "accept" | "won" | "lost", "accepterName": "Sam" }`
+- **Behavior**: Updates the challenge status to `"accepted"`, `"won"` (completed), or `"lost"` (quit early) so the challenger sees live status updates.
+
+---
+
+## 10. Sync Extensions & Defaults (`/api/sync`)
+
+- `settings.lockSettingsDuringFocus` defaults to `true` across local settings, sync sanitization, and PostgreSQL (`user_settings`).
+- Additional synced fields stored via metadata shortcuts:
+  - `settings.adaptiveIntervals` (`__adaptive_intervals__`): Enables **Smart Session Lengths**.
+  - `intentWhitelist` (`__intent_whitelist__`): Array of allowed work-reason keywords for 10-minute passes on `/blocked`.
+  - `stakeVault` (`__stake_vault__`): **Focus Challenge** win/loss totals and active XP bet.
+
 

@@ -1,7 +1,8 @@
 import { BlocklistEndpoint } from "../blocking/blocklist-store";
 import { SessionHistoryRecord } from "../sessions/session-store";
-import { UserGamificationState } from "../gamification/types";
+import { UserGamificationState, StakeVaultState } from "../gamification/types";
 import { SpotifyStoredPreference } from "../spotify/spotify-store";
+import { FocusMilestone } from "../focus/focus-store";
 
 export type { UserGamificationState };
 
@@ -19,6 +20,7 @@ export interface UserSettingsPayload {
   autoStartFocus: boolean;
   strictBlocking: "STRICT" | "SUSPEND";
   lockSettingsDuringFocus?: boolean;
+  adaptiveIntervals?: boolean;
   acousticPreset: string;
   bgAmbienceVolume: number;
   completionChime: boolean;
@@ -60,10 +62,13 @@ export interface SyncPayload {
   gamification?: Partial<UserGamificationState>;
   primaryAnchor?: string;
   sessionIntent?: string;
+  milestones?: FocusMilestone[];
   visualMode?: string;
   shortcutsEnabled?: boolean;
   spotifyPrefs?: Partial<SpotifyStoredPreference>;
   deflectionLogs?: DeflectionLogPayload[];
+  intentWhitelist?: string[];
+  stakeVault?: StakeVaultState;
   exportedAt?: string;
   version?: string;
 }

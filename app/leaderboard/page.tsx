@@ -177,7 +177,7 @@ export default function LeaderboardPage() {
               isDark ? "text-[#7e8c9f]" : "text-[#64748b]"
             }`}
           >
-            Querying database records...
+            Loading leaderboard...
           </span>
         </div>
       )}

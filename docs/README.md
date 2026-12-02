@@ -14,7 +14,9 @@ Explore the detailed documentation guides below:
 | **[Spotify Integration Flow](spotify-integration.md)** | End-to-end guide on Spotify OAuth 2.0, AES-256-GCM encrypted sessions, Two-Way Spotify Connect + Web Playback SDK, IFrame Embed fallback, PiP sync, and audio coordination. |
 | **[Superadmin Telemetry Guide](superadmin-guide.md)** | Privacy-first `/admin` command center, live timer pulse (Signed-In + Local Guests), `k`-anonymized blocker stats, and storage hygiene. |
 | **[Gamification & Zen Sanctuary Guide](gamification-guide.md)** | Flow XP engine, levels, compassionate streaks, procedural Zen Bonsai, soundscape unlocks, and milestones. |
+| **[Community Leaderboard Guide](leaderboard-guide.md)** | Calm social ranking engine at `/leaderboard`, metrics (`xp`, `hours`, `streak`), timeframes, relative competitor cards, and guest participation. |
 | **[Companion Extension Guide](extension-guide.md)** | Browser extension architecture, `declarativeNetRequest` rules engine, content script bridge, installation, and debugging. |
+| **[Clean New Tab & Focus Sync Guide](newtab-and-focus-sync.md)** | Momentum-style extension New Tab workspace (`newtab.html`/`newtab.js`), Focus Anchors, Session Milestones, 3-layer sync, and offline resilience. |
 | **[API Reference](api-reference.md)** | Full specification of REST API endpoints for authentication, bi-directional data synchronization, Spotify integration, and assets. |
 | **[Database Schema](database-schema.md)** | Comprehensive Prisma ORM 7 schema documentation, PostgreSQL models, relations, indexes, and migrations. |
 | **[User Guide](user-guide.md)** | End-user manual covering the Pomodoro timer, website deflection, soundscapes, Spotify focus player, analytics, and shortcuts. |
