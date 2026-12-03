@@ -112,10 +112,25 @@ export default function LossAversionVault() {
       } catch {}
     };
     fetchRankAndChallenges();
+    const interval = user
+      ? window.setInterval(() => {
+          if (document.visibilityState === "visible") {
+            fetch("/api/challenges")
+              .then((r) => (r.ok ? r.json() : null))
+              .then((chJson) => {
+                if (active && chJson?.success && Array.isArray(chJson.challenges)) {
+                  setSentChallenges(chJson.challenges.slice(0, 2));
+                }
+              })
+              .catch(() => {});
+          }
+        }, 30000)
+      : undefined;
     return () => {
       active = false;
+      if (interval) window.clearInterval(interval);
     };
-  }, [totalXp]);
+  }, [totalXp, user]);
 
   const handleToggleStake = (amount: number) => {
     if (isRunning && mode === "focus") return;
@@ -128,23 +143,26 @@ export default function LossAversionVault() {
 
   const handleAcceptChallenge = async () => {
     if (!incomingChallenge) return;
-    setSessionStake(incomingChallenge.amount, true);
-    if (incomingChallenge.id) {
-      try {
-        localStorage.setItem("dnd_active_challenge_id", incomingChallenge.id);
-        await fetch("/api/challenges", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: incomingChallenge.id,
-            action: "accept",
-            accepterName: leaderboard?.currentUser?.name || "Friend",
-          }),
-        });
-      } catch {}
+    if (!user) {
+      openSyncModal();
+      return;
     }
-    setIncomingChallenge(null);
-    setStoredIncomingChallenge(null);
+    try {
+      const res = await fetch("/api/challenges", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: incomingChallenge.id,
+          action: "accept",
+        }),
+      });
+      if (!res.ok) return;
+
+      setSessionStake(incomingChallenge.amount, true);
+      localStorage.setItem("dnd_active_challenge_id", incomingChallenge.id);
+      setIncomingChallenge(null);
+      setStoredIncomingChallenge(null);
+    } catch {}
   };
 
   const handleChallengeFriend = async () => {
@@ -153,6 +171,9 @@ export default function LossAversionVault() {
       return;
     }
     const bet = vault.activeStakeXp > 0 ? vault.activeStakeXp : 50;
+    if (vault.activeStakeXp === 0 && totalXp >= bet && !(isRunning && mode === "focus")) {
+      setSessionStake(bet);
+    }
     const senderName = user.name || leaderboard?.currentUser?.name || "A friend";
     let challengeId = "";
 

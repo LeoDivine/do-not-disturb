@@ -1,5 +1,3 @@
-import { ChallengeRecord } from "../../app/api/challenges/route";
-
 export interface InvitedRival {
   id: string;
   name: string;
@@ -7,7 +5,7 @@ export interface InvitedRival {
 }
 
 export interface IncomingChallenge {
-  id?: string;
+  id: string;
   amount: number;
   from: string;
 }
@@ -24,7 +22,7 @@ function dispatchInviteUpdated() {
 export function getStoredInvitedRival(): InvitedRival | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = sessionStorage.getItem(INVITED_RIVAL_STORAGE_KEY);
+    const raw = localStorage.getItem(INVITED_RIVAL_STORAGE_KEY);
     return raw ? (JSON.parse(raw) as InvitedRival) : null;
   } catch {
     return null;
@@ -35,9 +33,9 @@ export function setStoredInvitedRival(rival: InvitedRival | null): void {
   if (typeof window === "undefined") return;
   try {
     if (rival) {
-      sessionStorage.setItem(INVITED_RIVAL_STORAGE_KEY, JSON.stringify(rival));
+      localStorage.setItem(INVITED_RIVAL_STORAGE_KEY, JSON.stringify(rival));
     } else {
-      sessionStorage.removeItem(INVITED_RIVAL_STORAGE_KEY);
+      localStorage.removeItem(INVITED_RIVAL_STORAGE_KEY);
     }
   } catch {}
   dispatchInviteUpdated();
@@ -66,8 +64,8 @@ export function setStoredIncomingChallenge(challenge: IncomingChallenge | null):
 }
 
 /**
- * Reads race / challenge deep-link query params from the URL once, persists them
- * to sessionStorage so all components stay in sync, and cleans the URL.
+ * Reads race / challenge deep-link query params from the URL once, verifies
+ * persisted challenges against the server, and cleans the URL.
  */
 export async function consumeInviteParamsFromUrl(): Promise<void> {
   if (typeof window === "undefined") return;
@@ -80,12 +78,15 @@ export async function consumeInviteParamsFromUrl(): Promise<void> {
   const raceMins = Number(url.searchParams.get("raceMins"));
 
   if (raceName) {
-    const rivalObj: InvitedRival = {
-      id: rivalId,
-      name: raceName,
-      mins: Math.max(25, raceMins || 25),
-    };
-    setStoredInvitedRival(rivalObj);
+    const cleanName = raceName.trim().slice(0, 60);
+    if (cleanName) {
+      const rivalObj: InvitedRival = {
+        id: rivalId.trim().slice(0, 128),
+        name: cleanName,
+        mins: Math.max(25, Math.min(10000, raceMins || 25)),
+      };
+      setStoredInvitedRival(rivalObj);
+    }
     url.searchParams.delete("rivalId");
     url.searchParams.delete("raceName");
     url.searchParams.delete("raceMins");
@@ -93,33 +94,30 @@ export async function consumeInviteParamsFromUrl(): Promise<void> {
   }
 
   const challengeId = url.searchParams.get("challengeId");
-  const amount = Number(url.searchParams.get("challenge"));
-  const from = url.searchParams.get("from");
+  const hasLegacyChallengeParams =
+    url.searchParams.has("challenge") || url.searchParams.has("from");
 
-  if (challengeId || (amount > 0 && from)) {
-    const fallbackChallenge: IncomingChallenge = {
-      id: challengeId || undefined,
-      amount: amount > 0 ? amount : 50,
-      from: from || "A friend",
-    };
-    setStoredIncomingChallenge(fallbackChallenge);
-
+  if (challengeId || hasLegacyChallengeParams) {
     url.searchParams.delete("challengeId");
     url.searchParams.delete("challenge");
     url.searchParams.delete("from");
-    mutatedUrl = true;
-
-    if (mutatedUrl) {
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-      mutatedUrl = false;
-    }
+    window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    mutatedUrl = false;
 
     if (challengeId) {
       try {
         const res = await fetch(`/api/challenges?id=${encodeURIComponent(challengeId)}`);
         if (res.ok) {
-          const data = (await res.json()) as { success?: boolean; challenge?: ChallengeRecord };
-          if (data?.success && data.challenge) {
+          const data = (await res.json()) as {
+            success?: boolean;
+            challenge?: {
+              id: string;
+              betXp: number;
+              challengerName: string;
+              status: string;
+            };
+          };
+          if (data?.success && data.challenge && data.challenge.status === "pending") {
             setStoredIncomingChallenge({
               id: data.challenge.id,
               amount: data.challenge.betXp,

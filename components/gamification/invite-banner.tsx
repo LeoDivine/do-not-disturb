@@ -21,11 +21,13 @@ const RACE_BANNER_DISMISSED_KEY = "dnd_race_banner_dismissed";
 export default function InviteBanner() {
   const { isDark } = useTheme();
   const { mode, isRunning, setMode, startTimer, activeColor } = useTimer();
-  const { user } = useSync();
+  const { user, openSyncModal } = useSync();
 
   const [invitedRival, setInvitedRival] = useState<InvitedRival | null>(null);
   const [incomingChallenge, setIncomingChallenge] = useState<IncomingChallenge | null>(null);
   const [raceDismissed, setRaceDismissed] = useState(false);
+  const [challengeError, setChallengeError] = useState<string | null>(null);
+  const [isAccepting, setIsAccepting] = useState(false);
   const pendingFocusStartRef = useRef(false);
 
   useEffect(() => {
@@ -37,7 +39,6 @@ export default function InviteBanner() {
       } catch {}
     };
 
-    // If URL has a fresh raceName, ensure the modal is shown again
     if (typeof window !== "undefined") {
       const url = new URL(window.location.href);
       if (url.searchParams.get("raceName")) {
@@ -80,6 +81,7 @@ export default function InviteBanner() {
   };
 
   const handleDismissAll = () => {
+    setChallengeError(null);
     if (incomingChallenge) {
       setStoredIncomingChallenge(null);
     }
@@ -95,24 +97,41 @@ export default function InviteBanner() {
   useCloseOnEscape(isOpen, handleDismissAll);
 
   const handleAcceptChallenge = async () => {
-    if (!incomingChallenge) return;
-    setSessionStake(incomingChallenge.amount, true);
-    if (incomingChallenge.id) {
+    if (!incomingChallenge || isAccepting) return;
+    if (!user) {
+      openSyncModal();
+      return;
+    }
+
+    setChallengeError(null);
+    setIsAccepting(true);
+    try {
+      const res = await fetch("/api/challenges", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: incomingChallenge.id,
+          action: "accept",
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setChallengeError(json?.error || "Unable to accept challenge.");
+        setIsAccepting(false);
+        return;
+      }
+
+      setSessionStake(incomingChallenge.amount, true);
       try {
         localStorage.setItem("dnd_active_challenge_id", incomingChallenge.id);
-        await fetch("/api/challenges", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: incomingChallenge.id,
-            action: "accept",
-            accepterName: user?.name || "Friend",
-          }),
-        });
       } catch {}
+      setStoredIncomingChallenge(null);
+      startFocusSession();
+    } catch {
+      setChallengeError("Network error while accepting challenge.");
+    } finally {
+      setIsAccepting(false);
     }
-    setStoredIncomingChallenge(null);
-    startFocusSession();
   };
 
   const handleStartRace = () => {
@@ -186,21 +205,33 @@ export default function InviteBanner() {
               next focus session. Complete the session to win the stake!
             </p>
 
+            {challengeError && (
+              <p className="text-xs text-rose-500 font-medium">{challengeError}</p>
+            )}
+
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 pt-1">
               <button
                 type="button"
+                disabled={isAccepting}
                 onClick={handleAcceptChallenge}
-                className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer transition-transform active:scale-95 text-center"
+                className="flex-1 px-4 py-2.5 rounded-xl text-sm font-semibold cursor-pointer transition-transform active:scale-95 text-center disabled:opacity-60"
                 style={{
                   backgroundColor: activeColor,
                   color: isDark && mode === "focus" ? "#00201d" : "#ffffff",
                 }}
               >
-                Accept &amp; Start Focus
+                {!user
+                  ? "Sign in to Accept"
+                  : isAccepting
+                  ? "Accepting..."
+                  : "Accept & Start Focus"}
               </button>
               <button
                 type="button"
-                onClick={() => setStoredIncomingChallenge(null)}
+                onClick={() => {
+                  setChallengeError(null);
+                  setStoredIncomingChallenge(null);
+                }}
                 className={`px-4 py-2.5 rounded-xl text-sm font-medium border cursor-pointer text-center ${
                   isDark
                     ? "border-[#1d2634] text-[#94a3b8] hover:text-white hover:bg-[#17202c]"

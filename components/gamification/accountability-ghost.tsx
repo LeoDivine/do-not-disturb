@@ -119,6 +119,9 @@ export default function AccountabilityGhost() {
           guestStreak: String(s.currentStreak),
           guestShields: String(g.totalShieldsRepelled),
         });
+        if (invitedRival?.id) {
+          params.set("rivalId", invitedRival.id);
+        }
         const res = await fetch(`/api/leaderboard?${params.toString()}`);
         if (!res.ok) return;
         const json = await res.json();
@@ -131,7 +134,7 @@ export default function AccountabilityGhost() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [invitedRival?.id]);
 
   if (!ghost && !leaderboard?.userAbove && !invitedRival) return null;
 
@@ -141,7 +144,9 @@ export default function AccountabilityGhost() {
       : 0;
 
   const matchedInvitedEntry = invitedRival?.id
-    ? leaderboard?.topEntries?.find((e) => e.id === invitedRival.id) || null
+    ? leaderboard?.invitedRivalEntry ||
+      leaderboard?.topEntries?.find((e) => e.id === invitedRival.id) ||
+      null
     : null;
 
   const boardRival = leaderboard?.userAbove?.entry || leaderboard?.firstPlace || null;

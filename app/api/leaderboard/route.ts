@@ -24,11 +24,13 @@ export async function GET(req: NextRequest) {
     const guestShields = Number(searchParams.get("guestShields")) || 0;
     const guestLevel = Number(searchParams.get("guestLevel")) || 1;
     const guestName = searchParams.get("guestName") || (user?.name ?? "You");
+    const rivalId = searchParams.get("rivalId") || null;
 
     const data = await getLeaderboardData({
       metric,
       timeframe,
       currentUserId: user?.id ?? null,
+      rivalId,
       guestStats: {
         name: guestName,
         totalXp: guestXp,
