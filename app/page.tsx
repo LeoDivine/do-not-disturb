@@ -26,6 +26,7 @@ import ZenGardenWidget from "../components/gamification/zen-garden-widget";
 import HolidayVisualizer from "../components/gamification/holiday-visualizer";
 import AccountabilityGhost from "../components/gamification/accountability-ghost";
 import LossAversionVault from "../components/gamification/loss-aversion-vault";
+import InviteBanner from "../components/gamification/invite-banner";
 import FocusTelemetryStrip from "../components/cognitive/focus-telemetry-strip";
 import ThemeSelectorPopover from "../components/gamification/theme-selector-popover";
 import { ThemeIcon } from "../components/gamification/theme-icons";
@@ -396,6 +397,7 @@ export default function DashboardPage() {
 			<h1 className="sr-only">
 				Do Not Disturb — Focus Timer, Website Blocker, and Ambient Soundscapes
 			</h1>
+			<InviteBanner />
 			{/* Top Grid: Left (Focus Hub) and Right (Intelligence & Velocity) */}
 			<div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
 				{/* LEFT COLUMN: Focus Hub */}

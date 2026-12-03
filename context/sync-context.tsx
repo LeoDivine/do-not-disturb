@@ -56,6 +56,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [syncState, setSyncState] = useState<SyncState>("idle");
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [hasCheckedAuth, setHasCheckedAuth] = useState(false);
 
   useEffect(() => {
     userRef.current = user;
@@ -64,7 +65,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const storageMode: StorageMode = user ? "cloud" : "local";
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !hasCheckedAuth) return;
     const payload = {
       user: user
         ? {
@@ -82,7 +83,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       localStorage.setItem("dnd_sync_profile", JSON.stringify(payload));
     } catch {}
     window.dispatchEvent(new CustomEvent("dnd-sync-state-updated", { detail: payload }));
-  }, [user, storageMode, syncState, lastSyncedAt]);
+  }, [user, storageMode, syncState, lastSyncedAt, hasCheckedAuth]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -127,7 +128,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     async function checkAuth() {
       try {
-        const res = await fetch("/api/auth/me");
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
         if (res.ok) {
           const data = await res.json();
           if (data.authenticated && data.user) {
@@ -168,6 +169,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         }
       } catch (err) {
         console.warn("Could not check auth status", err);
+      } finally {
+        setHasCheckedAuth(true);
       }
     }
     checkAuth();
@@ -264,7 +267,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       }
 
       // 2. Fetch authenticated user profile
-      const res = await fetch("/api/auth/me");
+      const res = await fetch("/api/auth/me", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         if (data.authenticated && data.user) {

@@ -419,7 +419,7 @@
         if (changes.dnd_platform_sync) {
           const prevUser = changes.dnd_platform_sync.oldValue?.user;
           const nextUser = changes.dnd_platform_sync.newValue?.user;
-          if (prevUser && !nextUser) {
+          if (prevUser && !nextUser && changes.dnd_platform_sync.newValue?.explicitLogout === true) {
             window.postMessage(
               {
                 source: "dnd-extension",

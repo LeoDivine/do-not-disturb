@@ -64,8 +64,21 @@ export const PLATFORM_TOUR_STEPS: PlatformTourStep[] = [
     routeLabel: "View Focus Insights",
   },
   {
-    id: "shortcuts",
+    id: "social-focus",
     stepNumber: 5,
+    category: "Social Accountability",
+    title: "Live Races & Focus Challenges",
+    headline: "Stay accountable with friends and XP stakes",
+    description:
+      "Race a community rival or invite a friend to a Friend Focus Race, or lock 25–100 XP in a Focus Challenge. Share a challenge link and your friend gets an instant modal to accept and start focusing—updating outcomes in real time.",
+    keyTakeaway:
+      "Tapping Challenge Friend without a bet selected defaults to a 50 XP challenge, and recipients can accept even with 0 XP.",
+    targetRoute: "/leaderboard",
+    routeLabel: "View Leaderboard",
+  },
+  {
+    id: "shortcuts",
+    stepNumber: 6,
     category: "Privacy & Controls",
     title: "Effortless Control & Privacy",
     headline: "Everything stays on your device",
