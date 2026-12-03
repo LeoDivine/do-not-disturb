@@ -1,7 +1,7 @@
 import type { MetadataRoute } from "next";
 import { SITE_URL } from "../lib/seo/seo-config";
 
-const LAST_MODIFIED = "2026-11-08T00:00:00.000Z";
+const LAST_MODIFIED = "2026-12-03T00:00:00.000Z";
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
@@ -18,6 +18,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority: 0.9,
     },
     {
+      url: `${SITE_URL}/leaderboard`,
+      lastModified: LAST_MODIFIED,
+      changeFrequency: "daily",
+      priority: 0.85,
+    },
+    {
       url: `${SITE_URL}/statistics`,
       lastModified: LAST_MODIFIED,
       changeFrequency: "weekly",
@@ -28,12 +34,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: LAST_MODIFIED,
       changeFrequency: "weekly",
       priority: 0.85,
-    },
-    {
-      url: `${SITE_URL}/connected-apps`,
-      lastModified: LAST_MODIFIED,
-      changeFrequency: "monthly",
-      priority: 0.8,
     },
     {
       url: `${SITE_URL}/shortcuts`,

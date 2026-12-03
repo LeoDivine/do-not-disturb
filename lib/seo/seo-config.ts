@@ -137,12 +137,22 @@ export const SEO_KEYWORDS = {
     "export focus data json",
     "private website blocker",
   ],
+  leaderboard: [
+    "focus leaderboard",
+    "pomodoro leaderboard",
+    "productivity community",
+    "deep work rankings",
+    "flow xp leaderboard",
+    "focus streak leaderboard",
+    "study timer competition",
+  ],
 } as const;
 
 export type PageSeoKey =
   | "home"
   | "blocklist"
   | "statistics"
+  | "leaderboard"
   | "connectedApps"
   | "settings"
   | "shortcuts"
@@ -180,6 +190,13 @@ export const PAGE_SEO: Record<PageSeoKey, PageSeoConfig> = {
       "Track your deep work hours, weekly focus rhythm, peak cognitive hours, distraction-free rate, daily streaks, and unlocked Flow XP achievements.",
     path: "/statistics",
     keywords: [...SEO_KEYWORDS.statistics, ...SEO_KEYWORDS.core],
+  },
+  leaderboard: {
+    title: "Community Focus Leaderboard & Flow XP Rankings",
+    description:
+      "See where you stand in the Do Not Disturb focus community, compare Flow XP, deep work hours, and streaks, and climb the rankings.",
+    path: "/leaderboard",
+    keywords: [...SEO_KEYWORDS.leaderboard, ...SEO_KEYWORDS.core],
   },
   connectedApps: {
     title: "Connected Apps — Spotify, Website Blocker & Cloud Sync",
