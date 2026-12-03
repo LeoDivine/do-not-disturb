@@ -37,5 +37,6 @@ export interface LeaderboardResponse {
   userAbove: RelativeCompetitorInfo | null;
   userBelow: RelativeCompetitorInfo | null;
   topEntries: LeaderboardEntry[];
+  invitedRivalEntry?: LeaderboardEntry | null;
   generatedAt: string;
 }

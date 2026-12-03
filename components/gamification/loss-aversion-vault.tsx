@@ -15,6 +15,13 @@ import {
 import { StakeVaultState } from "../../lib/gamification/types";
 import { getSessionStats } from "../../lib/sessions/session-store";
 import { LeaderboardResponse } from "../../lib/leaderboard/types";
+import {
+  consumeInviteParamsFromUrl,
+  getStoredIncomingChallenge,
+  IncomingChallenge,
+  INVITE_UPDATED_EVENT,
+  setStoredIncomingChallenge,
+} from "../../lib/gamification/invite-utils";
 
 interface ChallengeSummary {
   id: string;
@@ -38,11 +45,7 @@ export default function LossAversionVault() {
     lastOutcome: null,
   });
   const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
-  const [incomingChallenge, setIncomingChallenge] = useState<{
-    id?: string;
-    amount: number;
-    from: string;
-  } | null>(null);
+  const [incomingChallenge, setIncomingChallenge] = useState<IncomingChallenge | null>(null);
   const [sentChallenges, setSentChallenges] = useState<ChallengeSummary[]>([]);
   const [copiedChallenge, setCopiedChallenge] = useState(false);
 
@@ -60,43 +63,17 @@ export default function LossAversionVault() {
     };
   }, []);
 
-  // Load incoming challenge from ?challengeId=... or ?challenge=...&from=...
+  // Load incoming challenge via shared invite utils
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    const challengeId = url.searchParams.get("challengeId");
-    const amount = Number(url.searchParams.get("challenge"));
-    const from = url.searchParams.get("from");
+    const syncChallenge = () => {
+      setIncomingChallenge(getStoredIncomingChallenge());
+    };
 
-    if (challengeId || (amount > 0 && from)) {
-      url.searchParams.delete("challengeId");
-      url.searchParams.delete("challenge");
-      url.searchParams.delete("from");
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
+    syncChallenge();
+    consumeInviteParamsFromUrl();
 
-      if (challengeId) {
-        fetch(`/api/challenges?id=${encodeURIComponent(challengeId)}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data) => {
-            if (data?.success && data.challenge) {
-              setIncomingChallenge({
-                id: data.challenge.id,
-                amount: data.challenge.betXp,
-                from: data.challenge.challengerName,
-              });
-            } else if (amount > 0 && from) {
-              setIncomingChallenge({ id: challengeId, amount, from });
-            }
-          })
-          .catch(() => {
-            if (amount > 0 && from) {
-              setIncomingChallenge({ id: challengeId, amount, from });
-            }
-          });
-      } else if (amount > 0 && from) {
-        setIncomingChallenge({ amount, from });
-      }
-    }
+    window.addEventListener(INVITE_UPDATED_EVENT, syncChallenge);
+    return () => window.removeEventListener(INVITE_UPDATED_EVENT, syncChallenge);
   }, []);
 
   // Fetch live community rank + sent challenges
@@ -135,10 +112,25 @@ export default function LossAversionVault() {
       } catch {}
     };
     fetchRankAndChallenges();
+    const interval = user
+      ? window.setInterval(() => {
+          if (document.visibilityState === "visible") {
+            fetch("/api/challenges")
+              .then((r) => (r.ok ? r.json() : null))
+              .then((chJson) => {
+                if (active && chJson?.success && Array.isArray(chJson.challenges)) {
+                  setSentChallenges(chJson.challenges.slice(0, 2));
+                }
+              })
+              .catch(() => {});
+          }
+        }, 30000)
+      : undefined;
     return () => {
       active = false;
+      if (interval) window.clearInterval(interval);
     };
-  }, [totalXp]);
+  }, [totalXp, user]);
 
   const handleToggleStake = (amount: number) => {
     if (isRunning && mode === "focus") return;
@@ -151,22 +143,26 @@ export default function LossAversionVault() {
 
   const handleAcceptChallenge = async () => {
     if (!incomingChallenge) return;
-    setSessionStake(incomingChallenge.amount, true);
-    if (incomingChallenge.id) {
-      try {
-        localStorage.setItem("dnd_active_challenge_id", incomingChallenge.id);
-        await fetch("/api/challenges", {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id: incomingChallenge.id,
-            action: "accept",
-            accepterName: leaderboard?.currentUser?.name || "Friend",
-          }),
-        });
-      } catch {}
+    if (!user) {
+      openSyncModal();
+      return;
     }
-    setIncomingChallenge(null);
+    try {
+      const res = await fetch("/api/challenges", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: incomingChallenge.id,
+          action: "accept",
+        }),
+      });
+      if (!res.ok) return;
+
+      setSessionStake(incomingChallenge.amount, true);
+      localStorage.setItem("dnd_active_challenge_id", incomingChallenge.id);
+      setIncomingChallenge(null);
+      setStoredIncomingChallenge(null);
+    } catch {}
   };
 
   const handleChallengeFriend = async () => {
@@ -175,6 +171,9 @@ export default function LossAversionVault() {
       return;
     }
     const bet = vault.activeStakeXp > 0 ? vault.activeStakeXp : 50;
+    if (vault.activeStakeXp === 0 && totalXp >= bet && !(isRunning && mode === "focus")) {
+      setSessionStake(bet);
+    }
     const senderName = user.name || leaderboard?.currentUser?.name || "A friend";
     let challengeId = "";
 
@@ -200,12 +199,13 @@ export default function LossAversionVault() {
     if (challengeId) params.set("challengeId", challengeId);
 
     const url = `${window.location.origin}/?${params.toString()}`;
-    const text = `${senderName} challenged you to a ${bet} XP Focus Session on Do Not Disturb! Accept here: ${url}`;
+    const shareText = `${senderName} challenged you to a ${bet} XP Focus Session on Do Not Disturb!`;
+    const copyText = `${senderName} challenged you to a ${bet} XP Focus Session on Do Not Disturb! Accept here: ${url}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: "Do Not Disturb — Focus Challenge", text, url });
+        await navigator.share({ title: "Do Not Disturb — Focus Challenge", text: shareText, url });
       } else {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(copyText);
         setCopiedChallenge(true);
         setTimeout(() => setCopiedChallenge(false), 2200);
       }
@@ -218,6 +218,7 @@ export default function LossAversionVault() {
 
   return (
     <div
+      id="loss-aversion-vault"
       className={`p-4 sm:p-5 rounded-2xl border transition-colors flex flex-col justify-between ${
         isDark
           ? "bg-[#101620] border-[#1d2634] text-[#f1f5f9]"
@@ -255,7 +256,10 @@ export default function LossAversionVault() {
             </button>
             <button
               type="button"
-              onClick={() => setIncomingChallenge(null)}
+              onClick={() => {
+                setIncomingChallenge(null);
+                setStoredIncomingChallenge(null);
+              }}
               className="px-2 py-1 rounded-lg opacity-60 hover:opacity-100 cursor-pointer"
             >
               Dismiss

@@ -13,6 +13,7 @@ interface ComputeLeaderboardParams {
   metric?: LeaderboardMetric;
   timeframe?: LeaderboardTimeframe;
   currentUserId?: string | null;
+  rivalId?: string | null;
   guestStats?: {
     name?: string;
     totalXp?: number;
@@ -45,6 +46,7 @@ export async function getLeaderboardData({
   metric = "xp",
   timeframe = "all_time",
   currentUserId = null,
+  rivalId = null,
   guestStats,
 }: ComputeLeaderboardParams): Promise<LeaderboardResponse> {
   const allUsersMap = new Map<string, LeaderboardUser>();
@@ -325,6 +327,10 @@ export async function getLeaderboardData({
     }
   }
 
+  const invitedRivalEntry = rivalId
+    ? rankedEntries.find((e) => e.id === rivalId) ?? null
+    : null;
+
   return {
     metric,
     timeframe,
@@ -334,6 +340,7 @@ export async function getLeaderboardData({
     userAbove,
     userBelow,
     topEntries,
+    invitedRivalEntry,
     generatedAt: new Date().toISOString(),
   };
 }

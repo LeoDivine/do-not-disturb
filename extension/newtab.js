@@ -1130,7 +1130,8 @@ document.addEventListener("DOMContentLoaded", () => {
         storageMode: "local",
         syncState: "idle",
         lastSyncedAt: null,
-        clearLocalDevice: Boolean(clearLocalDevice)
+        clearLocalDevice: Boolean(clearLocalDevice),
+        explicitLogout: true
       };
 
       if (clearLocalDevice) {

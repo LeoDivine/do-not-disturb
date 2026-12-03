@@ -13,12 +13,13 @@ import {
 } from "../../lib/sessions/session-store";
 import { getStoredGamification } from "../../lib/gamification/gamification-store";
 import { LeaderboardResponse } from "../../lib/leaderboard/types";
-
-interface InvitedRival {
-  id: string;
-  name: string;
-  mins: number;
-}
+import {
+  consumeInviteParamsFromUrl,
+  getStoredInvitedRival,
+  INVITE_UPDATED_EVENT,
+  InvitedRival,
+  setStoredInvitedRival,
+} from "../../lib/gamification/invite-utils";
 
 function UserAvatarChip({
   name,
@@ -86,36 +87,21 @@ export default function AccountabilityGhost() {
     return () => window.removeEventListener(SESSIONS_UPDATED_EVENT as any, refresh);
   }, []);
 
-  // Read & clean ?rivalId=...&raceName=...&raceMins=... deep-link
+  // Read & clean ?rivalId=...&raceName=...&raceMins=... deep-link via shared invite utils
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    const raceName = url.searchParams.get("raceName");
-    const rivalId = url.searchParams.get("rivalId") || "";
-    const raceMins = Number(url.searchParams.get("raceMins"));
+    const syncRival = () => {
+      const rival = getStoredInvitedRival();
+      setInvitedRival(rival);
+      if (rival) {
+        setRaceMode("community");
+      }
+    };
 
-    if (raceName) {
-      const rivalObj: InvitedRival = {
-        id: rivalId,
-        name: raceName,
-        mins: Math.max(25, raceMins || 25),
-      };
-      setInvitedRival(rivalObj);
-      setRaceMode("community");
-      try {
-        sessionStorage.setItem("dnd_invited_rival", JSON.stringify(rivalObj));
-      } catch {}
+    syncRival();
+    consumeInviteParamsFromUrl();
 
-      url.searchParams.delete("rivalId");
-      url.searchParams.delete("raceName");
-      url.searchParams.delete("raceMins");
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-    } else {
-      try {
-        const cached = sessionStorage.getItem("dnd_invited_rival");
-        if (cached) setInvitedRival(JSON.parse(cached));
-      } catch {}
-    }
+    window.addEventListener(INVITE_UPDATED_EVENT, syncRival);
+    return () => window.removeEventListener(INVITE_UPDATED_EVENT, syncRival);
   }, []);
 
   useEffect(() => {
@@ -133,6 +119,9 @@ export default function AccountabilityGhost() {
           guestStreak: String(s.currentStreak),
           guestShields: String(g.totalShieldsRepelled),
         });
+        if (invitedRival?.id) {
+          params.set("rivalId", invitedRival.id);
+        }
         const res = await fetch(`/api/leaderboard?${params.toString()}`);
         if (!res.ok) return;
         const json = await res.json();
@@ -145,7 +134,7 @@ export default function AccountabilityGhost() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [invitedRival?.id]);
 
   if (!ghost && !leaderboard?.userAbove && !invitedRival) return null;
 
@@ -155,7 +144,9 @@ export default function AccountabilityGhost() {
       : 0;
 
   const matchedInvitedEntry = invitedRival?.id
-    ? leaderboard?.topEntries?.find((e) => e.id === invitedRival.id) || null
+    ? leaderboard?.invitedRivalEntry ||
+      leaderboard?.topEntries?.find((e) => e.id === invitedRival.id) ||
+      null
     : null;
 
   const boardRival = leaderboard?.userAbove?.entry || leaderboard?.firstPlace || null;
@@ -201,12 +192,13 @@ export default function AccountabilityGhost() {
       raceMins: String(mins),
     });
     const shareUrl = `${window.location.origin}/?${params.toString()}`;
-    const text = `${senderName} is racing to hit ${mins}m of deep focus on Do Not Disturb. Join the race: ${shareUrl}`;
+    const shareText = `${senderName} is racing to hit ${mins}m of deep focus on Do Not Disturb. Join the race!`;
+    const copyText = `${senderName} is racing to hit ${mins}m of deep focus on Do Not Disturb. Join the race: ${shareUrl}`;
     try {
       if (navigator.share) {
-        await navigator.share({ title: "Do Not Disturb — Live Focus Race", text, url: shareUrl });
+        await navigator.share({ title: "Do Not Disturb — Live Focus Race", text: shareText, url: shareUrl });
       } else {
-        await navigator.clipboard.writeText(text);
+        await navigator.clipboard.writeText(copyText);
         setCopiedInvite(true);
         setTimeout(() => setCopiedInvite(false), 2200);
       }
@@ -215,6 +207,7 @@ export default function AccountabilityGhost() {
 
   return (
     <div
+      id="accountability-ghost"
       className={`p-4 sm:p-5 rounded-2xl border transition-colors ${
         isDark
           ? "bg-[#101620] border-[#1d2634] text-[#f1f5f9]"
@@ -236,9 +229,7 @@ export default function AccountabilityGhost() {
               type="button"
               onClick={() => {
                 setInvitedRival(null);
-                try {
-                  sessionStorage.removeItem("dnd_invited_rival");
-                } catch {}
+                setStoredInvitedRival(null);
               }}
               className="text-[10px] opacity-60 hover:opacity-100 underline cursor-pointer"
             >

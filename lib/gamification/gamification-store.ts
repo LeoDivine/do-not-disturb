@@ -766,7 +766,9 @@ function saveStakeVaultState(next: StakeVaultState): void {
  */
 export function setSessionStake(stakeXp: number, allowChallengeCredit = false): StakeVaultState {
   const gamification = getStoredGamification();
-  const maxAllowed = allowChallengeCredit ? Math.max(gamification.totalXp, stakeXp) : gamification.totalXp;
+  const maxAllowed = allowChallengeCredit
+    ? Math.max(25, gamification.totalXp)
+    : gamification.totalXp;
   const clamped = Math.max(0, Math.min(maxAllowed, Math.round(stakeXp)));
   const current = getStakeVaultState();
   const next: StakeVaultState = {
