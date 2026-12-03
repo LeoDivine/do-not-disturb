@@ -6,16 +6,7 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: "*",
-        allow: [
-          "/",
-          "/blocklist",
-          "/statistics",
-          "/connected-apps",
-          "/settings",
-          "/shortcuts",
-          "/tips",
-          "/privacy",
-        ],
+        allow: "/",
         disallow: ["/api/", "/admin", "/callback", "/blocked"],
       },
     ],
