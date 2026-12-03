@@ -1,7 +1,7 @@
 {
 	"manifest_version": 3,
 	"name": "Do Not Disturb — Focus Guard",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "Companion browser extension for Do Not Disturb to deflect distracting websites during focus sessions.",
 	"permissions": ["declarativeNetRequest", "storage", "alarms", "tabs", "idle", "notifications"],
 	"host_permissions": ["<all_urls>"],
