@@ -6,6 +6,7 @@ import { useTheme } from "../../context/theme-context";
 import { useTimer } from "../../context/timer-context";
 import { useSync } from "../../context/sync-context";
 import { useExtensionStatus } from "../../lib/blocking/use-extension-status";
+import { CHROME_WEB_STORE_URL } from "../../lib/blocking/extension-client";
 import {
   CURATED_FOCUS_PLAYLISTS,
   DEFAULT_SPOTIFY_PREFS,
@@ -419,15 +420,16 @@ export default function ConnectedAppsPage() {
               </Link>
 
               <a
-                href="/do-not-disturb-extension.zip"
-                download
+                href={CHROME_WEB_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
                 className={`px-4 py-2 rounded-xl border text-xs font-semibold transition-colors ${
                   isDark
                     ? "bg-[#141b24] border-[#222d3d] text-[#f1f5f9] hover:bg-[#1c2432]"
                     : "bg-[#f8fafc] border-[#cbd5e1] text-[#0f172a] hover:bg-[#f1f5f9]"
                 }`}
               >
-                {isExtensionInstalled ? "Download Again" : "Get Extension"}
+                {isExtensionInstalled ? "View in Web Store" : "Add to Chrome"}
               </a>
             </div>
           </section>

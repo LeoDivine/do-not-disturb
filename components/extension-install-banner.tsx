@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { useExtensionStatus } from "../lib/blocking/use-extension-status";
+import { CHROME_WEB_STORE_URL } from "../lib/blocking/extension-client";
 import { useTheme } from "../context/theme-context";
 import { useTimer } from "../context/timer-context";
 import { useCloseOnEscape } from "../lib/overlays/use-close-on-escape";
@@ -29,7 +30,7 @@ export default function ExtensionInstallBanner() {
 
   const [isDismissed, setIsDismissed] = useState<boolean>(true);
   const [showSetupModal, setShowSetupModal] = useState<boolean>(false);
-  const [modalMode, setModalMode] = useState<"update" | "install">("update");
+  const [modalMode, setModalMode] = useState<"webstore" | "manual">("webstore");
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
   const wasInstalledRef = React.useRef<boolean>(false);
 
@@ -159,25 +160,43 @@ export default function ExtensionInstallBanner() {
             <div className="flex items-center gap-2.5 text-center sm:text-left">
               <p className="leading-snug">
                 <strong className={isDark ? "text-white" : "text-[#0f172a]"}>
-                  Extension Update Available:
+                  Companion Extension:
                 </strong>{" "}
-                Install or update the companion extension to automatically pause distracting websites while you focus.
+                Install from the Chrome Web Store to automatically pause distracting websites while you focus.
               </p>
             </div>
 
             {/* Actions */}
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setShowSetupModal(true)}
-                className="font-medium px-3.5 py-1 rounded-lg border transition-all cursor-pointer hover:opacity-90 shadow-2xs"
+              <a
+                href={CHROME_WEB_STORE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium px-3.5 py-1 rounded-lg border transition-all cursor-pointer hover:opacity-90 shadow-2xs inline-flex items-center gap-1.5"
                 style={{
                   backgroundColor: activeColor,
                   borderColor: activeColor,
                   color: buttonTextColor,
                 }}
               >
-                Setup / Update extension
+                <span>Add to Chrome</span>
+                <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                  <polyline points="15 3 21 3 21 9" />
+                  <line x1="10" y1="14" x2="21" y2="3" />
+                </svg>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => setShowSetupModal(true)}
+                className={`font-medium px-3 py-1 rounded-lg border transition-colors cursor-pointer ${
+                  isDark
+                    ? "border-[#1d2634] text-slate-300 hover:text-white hover:bg-[#1a2332]"
+                    : "border-[#e2e8f0] text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                }`}
+              >
+                Setup guide
               </button>
 
               <button
@@ -231,9 +250,9 @@ export default function ExtensionInstallBanner() {
 
             {/* Header (No shield icon, no pill) */}
             <div className="mb-4 pr-8">
-              <h3 className="font-semibold text-lg leading-tight">Browser Extension Update</h3>
+              <h3 className="font-semibold text-lg leading-tight">Companion Browser Extension</h3>
               <p className={`text-xs mt-1 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                Website blocker support for https://www.donotdistrb.com
+                Now published on the Chrome Web Store for https://www.donotdistrb.com
               </p>
             </div>
 
@@ -243,9 +262,9 @@ export default function ExtensionInstallBanner() {
             }`}>
               <button
                 type="button"
-                onClick={() => setModalMode("update")}
+                onClick={() => setModalMode("webstore")}
                 className={`py-1.5 px-3 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                  modalMode === "update"
+                  modalMode === "webstore"
                     ? isDark
                       ? "bg-[#1a2332] text-white shadow-2xs"
                       : "bg-white text-slate-900 shadow-2xs"
@@ -255,18 +274,19 @@ export default function ExtensionInstallBanner() {
                 }`}
               >
                 <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 2v6h-6" />
-                  <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-                  <path d="M3 22v-6h6" />
-                  <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
+                  <circle cx="12" cy="12" r="10" />
+                  <circle cx="12" cy="12" r="4" />
+                  <line x1="21.17" y1="8" x2="12" y2="8" />
+                  <line x1="3.95" y1="6.06" x2="8.54" y2="14" />
+                  <line x1="10.88" y1="21.94" x2="15.46" y2="14" />
                 </svg>
-                <span>Update Existing</span>
+                <span>Chrome Web Store</span>
               </button>
               <button
                 type="button"
-                onClick={() => setModalMode("install")}
+                onClick={() => setModalMode("manual")}
                 className={`py-1.5 px-3 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                  modalMode === "install"
+                  modalMode === "manual"
                     ? isDark
                       ? "bg-[#1a2332] text-white shadow-2xs"
                       : "bg-white text-slate-900 shadow-2xs"
@@ -276,21 +296,22 @@ export default function ExtensionInstallBanner() {
                 }`}
               >
                 <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
                 </svg>
-                <span>New Install</span>
+                <span>Manual (.zip)</span>
               </button>
             </div>
 
             {/* Quick Context Callout */}
-            {modalMode === "update" ? (
+            {modalMode === "webstore" ? (
               <div
                 className={`p-3 rounded-xl mb-4 border text-xs leading-relaxed ${
                   isDark ? "bg-[#101725] border-[#1d2634] text-slate-300" : "bg-[#f8fafc] border-[#e2e8f0] text-slate-600"
                 }`}
               >
-                We recently moved to our custom domain (<strong>https://www.donotdistrb.com</strong>). Because developer-mode extensions do not auto-update, follow these 3 quick steps to reconnect site blocking:
+                The companion extension runs 100% locally on your computer and updates automatically via the Chrome Web Store. If you previously installed the unpacked developer version, you can remove it and switch to the Web Store release.
               </div>
             ) : (
               <div
@@ -298,100 +319,41 @@ export default function ExtensionInstallBanner() {
                   isDark ? "bg-[#101725] border-[#1d2634] text-slate-300" : "bg-[#f8fafc] border-[#e2e8f0] text-slate-600"
                 }`}
               >
-                The companion extension runs 100% locally on your computer. During focus sessions, it quietly pauses websites on your blocklist and returns you to flow.
+                Prefer sideloading? Download the unpacked archive below to load the extension manually in Chromium browsers.
               </div>
             )}
 
             {/* Steps based on Mode */}
             <div className="space-y-3 mb-6 text-xs">
-              {modalMode === "update" ? (
+              {modalMode === "webstore" ? (
                 <>
-                  {/* Update Step 1 */}
+                  {/* Web Store Step 1 */}
                   <div
-                    className={`p-3.5 rounded-xl border flex items-start gap-3 ${
+                    className={`p-4 rounded-xl border flex flex-col gap-3 ${
                       isDark ? "bg-[#0b0f17] border-[#1d2634]" : "bg-[#f8fafc] border-[#e2e8f0]"
                     }`}
                   >
-                    <div
-                      className="w-5 h-5 rounded-md flex items-center justify-center font-bold text-[11px] shrink-0"
-                      style={{ backgroundColor: activeColor, color: buttonTextColor }}
-                    >
-                      1
-                    </div>
-                    <div className="flex-1">
-                      <div className="font-semibold mb-0.5">Download updated extension</div>
-                      <div className={`${isDark ? "text-slate-400" : "text-slate-500"} mb-2`}>
-                        Contains the new manifest rules for <code>donotdistrb.com</code>.
-                      </div>
-                      <a
-                        href="/do-not-disturb-extension.zip"
-                        download="do-not-disturb-extension.zip"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer hover:bg-slate-50 dark:hover:bg-[#1a2332]"
-                        style={{ borderColor: activeColor, color: activeColor }}
-                      >
-                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                          <polyline points="7 10 12 15 17 10" />
-                          <line x1="12" y1="15" x2="12" y2="3" />
-                        </svg>
-                        <span>Download updated package (.zip)</span>
-                      </a>
-                    </div>
-                  </div>
-
-                  {/* Update Step 2 */}
-                  <div
-                    className={`p-3.5 rounded-xl border flex items-start gap-3 ${
-                      isDark ? "bg-[#0b0f17] border-[#1d2634]" : "bg-[#f8fafc] border-[#e2e8f0]"
-                    }`}
-                  >
-                    <div
-                      className="w-5 h-5 rounded-md flex items-center justify-center font-bold text-[11px] shrink-0"
-                      style={{ backgroundColor: activeColor, color: buttonTextColor }}
-                    >
-                      2
-                    </div>
-                    <div className="flex-1">
-                      <div className="font-semibold mb-0.5">Overwrite files in your extension folder</div>
+                    <div>
+                      <div className="font-semibold mb-0.5 text-sm">Install with one click</div>
                       <div className={`${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                        Unzip the archive and replace the files in your existing extension directory on your machine.
+                        Works on Google Chrome, Brave, Arc, and Microsoft Edge. Automatically syncs with your focus timer and blocklist.
                       </div>
                     </div>
-                  </div>
-
-                  {/* Update Step 3 */}
-                  <div
-                    className={`p-3.5 rounded-xl border flex items-start gap-3 ${
-                      isDark ? "bg-[#0b0f17] border-[#1d2634]" : "bg-[#f8fafc] border-[#e2e8f0]"
-                    }`}
-                  >
-                    <div
-                      className="w-5 h-5 rounded-md flex items-center justify-center font-bold text-[11px] shrink-0"
-                      style={{ backgroundColor: activeColor, color: buttonTextColor }}
-                    >
-                      3
-                    </div>
-                    <div className="flex-1">
-                      <div className="font-semibold mb-0.5">Click Reload in extensions</div>
-                      <div className={`${isDark ? "text-slate-400" : "text-slate-500"} mb-1.5`}>
-                        Visit <code className="px-1.5 py-0.5 rounded bg-black/5 dark:bg-white/10 font-mono text-[11px]">chrome://extensions</code> and click the circular <strong>Reload</strong> icon on the Do Not Disturb card.
-                      </div>
-                      <button
-                        type="button"
-                        onClick={copyExtensionsUrl}
-                        className="text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 underline cursor-pointer inline-flex items-center gap-1"
+                    <div>
+                      <a
+                        href={CHROME_WEB_STORE_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer hover:opacity-90 shadow-2xs"
+                        style={{ backgroundColor: activeColor, color: buttonTextColor }}
                       >
-                        {copiedLink ? (
-                          <>
-                            <svg className="w-3 h-3 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                            <span>Copied to clipboard</span>
-                          </>
-                        ) : (
-                          "Copy chrome://extensions URL"
-                        )}
-                      </button>
+                        <span>Add to Chrome</span>
+                        <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                          <polyline points="15 3 21 3 21 9" />
+                          <line x1="10" y1="14" x2="21" y2="3" />
+                        </svg>
+                      </a>
                     </div>
                   </div>
                 </>
@@ -493,7 +455,7 @@ export default function ExtensionInstallBanner() {
             <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-[#1d2634] text-xs">
               <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block animate-pulse" />
-                Connects automatically once reloaded
+                Connects automatically once installed
               </span>
               <button
                 type="button"

@@ -11,6 +11,9 @@ import {
   WebToExtensionMessage,
 } from "./extension-protocol";
 
+export const CHROME_WEB_STORE_URL =
+  "https://chrome.google.com/webstore/detail/mhnpmmacidpjcbkkokbgigieibpjapol";
+
 export type ConnectionState = "detecting" | "connected" | "disconnected";
 
 type StatusListener = (status: ExtensionStatusResponse | null, state: ConnectionState) => void;
