@@ -191,12 +191,17 @@ export default function PrivacyPage() {
     {
       question: "What is saved if I choose to use Cloud Sync?",
       answer:
-        "Cloud Sync is completely optional. If you sign in (with email and password, or with Google), we store your email, display name, and profile picture, plus the data needed to restore your setup on another device: timer settings and custom presets, visualizer and sound choices, keyboard shortcuts and toggles, your blocklist, focus session history (including goals, intent milestones, and post-sprint notes), granular blocked-site deflection logs, streaks, Flow XP, and unlocked achievements. Passwords are stored only as a salted scrypt hash. We never sync your general browsing history.",
+        "Cloud Sync is completely optional. If you sign in (with email and password, or with Google), we store your email, display name, and profile picture, plus the data needed to restore your setup on another device: timer settings and custom presets, visualizer and sound choices, keyboard shortcuts and toggles, your blocklist, focus session history (including goals, intent milestones, and post-sprint notes), granular blocked-site deflection logs, streaks, Flow XP, and unlocked achievements. Passwords are stored only as a salted scrypt hash. Signed-in users also appear on the public Focus Leaderboard with their display name, profile picture, level, Flow XP, focus hours, and streak (never your email). We never sync your general browsing history.",
     },
     {
       question: "Does Do Not Disturb use cookies?",
       answer:
-        "Only one, and only if you sign in to Cloud Sync: a secure, HTTP-only session cookie that keeps you logged in for up to 30 days. There are no analytics, advertising, or third-party tracking cookies. Guests get no cookies at all — everything is kept in your browser's local storage.",
+        "Only functional ones. If you sign in to Cloud Sync, secure HTTP-only session cookies keep you logged in for up to 30 days, plus short-lived (10 minute) security cookies during Google sign-in. If you connect Spotify, an encrypted HTTP-only cookie holds your Spotify connection for up to 60 days. There are no analytics, advertising, or third-party tracking cookies. Guests who don't connect Spotify get no cookies at all.",
+    },
+    {
+      question: "Does the timer send anything to your servers when I'm not signed in?",
+      answer:
+        "Only an anonymous live-timer status while a timer is running: the mode (focus or break), planned and remaining time, cycle number, distraction count, and whether a focus goal is set (never the goal text). It is tied to a random ID that lasts only as long as your browser tab, is used to show how many people are focusing right now, and is deleted when the timer stops.",
     },
     {
       question: "Does the soothing sound player stream audio over the internet?",
@@ -211,7 +216,7 @@ export default function PrivacyPage() {
     {
       question: "How do I completely erase my data?",
       answer:
-        "Click 'Reset data' on this page anytime. You can clear your focus history, reset your blocklist, or erase everything saved in this browser with a single click. Resetting only affects this device — if you use Cloud Sync, the copy stored in your cloud account is not removed and may be restored the next time you sync, so sign out first if you want this device to stay clean.",
+        "Click 'Reset data' on this page anytime. You can clear your focus history, reset your blocklist, or erase everything saved in this browser with a single click. Resetting only affects this device — if you use Cloud Sync, the copy stored in your cloud account is not removed and may be restored the next time you sync. To erase your cloud account too, open the Cloud Sync window while signed in and choose 'Delete account': your account and everything synced to it are deleted permanently, and this device is cleared.",
     },
   ];
 
@@ -305,7 +310,7 @@ export default function PrivacyPage() {
             Zero Tracking or Ads
           </h2>
           <p className="text-xs text-[#64748b] dark:text-[#94a3b8] leading-relaxed">
-            No analytics scripts, no advertising beacons, and no tracking cookies. The only cookie is a sign-in cookie if you opt into Cloud Sync. We never monitor or monetize your habits.
+            No analytics scripts, no advertising beacons, and no tracking cookies. The only cookies are functional ones for signing in and for an optional Spotify connection. We never monitor or monetize your habits.
           </p>
         </div>
       </div>
@@ -365,11 +370,11 @@ export default function PrivacyPage() {
             </li>
             <li className="flex items-start gap-2.5">
               <span className="text-rose-500 font-bold shrink-0">&bull;</span>
-              <span><strong>Your personal identity:</strong> No IP address logging, device fingerprinting, or profiling.</span>
+              <span><strong>Your personal identity:</strong> No IP address logging, device fingerprinting, or profiling. (To stop abusive sign-in attempts, an irreversible hash of your IP address may be kept in a rate-limit counter for up to an hour, then discarded. The address itself is never stored.)</span>
             </li>
             <li className="flex items-start gap-2.5">
               <span className="text-rose-500 font-bold shrink-0">&bull;</span>
-              <span><strong>Your keystrokes:</strong> Nothing you type is ever recorded or analyzed.</span>
+              <span><strong>Your keystrokes:</strong> What you type is never recorded. To detect flow, the extension counts how often keys are pressed and the mouse moves, and how often you switch tabs. These counts stay inside the extension on your device and are never sent to us.</span>
             </li>
           </ul>
         </div>
@@ -390,7 +395,7 @@ export default function PrivacyPage() {
           <div className="flex flex-col gap-1.5">
             <span className="font-semibold text-[#0f172a] dark:text-white">Your Account</span>
             <p className="text-[#64748b] dark:text-[#94a3b8] leading-relaxed">
-              Email, display name, and profile picture (from Google if you use Google sign-in). Passwords are never stored in plain text, only as a salted scrypt hash.
+              Email, display name, and profile picture (from Google if you use Google sign-in). Passwords are never stored in plain text, only as a salted scrypt hash. Your display name, picture, level, Flow XP, focus hours, and streak are shown on the public leaderboard; your email never is.
             </p>
           </div>
 
@@ -404,7 +409,7 @@ export default function PrivacyPage() {
           <div className="flex flex-col gap-1.5">
             <span className="font-semibold text-[#0f172a] dark:text-white">Your Session</span>
             <p className="text-[#64748b] dark:text-[#94a3b8] leading-relaxed">
-              A single secure, HTTP-only cookie keeps you signed in for up to 30 days. Signing out removes it. It is never used for tracking or shared with anyone.
+              Secure, HTTP-only session cookies keep you signed in for up to 30 days. Signing out removes them. They are never used for tracking or shared with anyone.
             </p>
           </div>
         </div>

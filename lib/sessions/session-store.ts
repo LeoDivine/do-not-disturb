@@ -3,6 +3,7 @@
  * Local-first storage for user focus sessions, daily rhythms, and habit streaks.
  */
 
+import { MAX_STAKE_XP } from "../gamification/xp-rules";
 import { getDeflectionLogs } from "../blocking/blocklist-store";
 
 export interface SessionHistoryRecord {
@@ -27,6 +28,8 @@ export interface SessionHistoryRecord {
   notes?: string;
   cycle?: number;
   totalCycles?: number;
+  /** XP staked in the Loss Aversion Vault: won if completed, lost if ended early. */
+  stakeXp?: number;
 }
 
 export interface DayFocusStat {
@@ -246,6 +249,24 @@ export function formatTimeDisplay(date: Date): string {
   return `${dateStr}, ${timeStr}`;
 }
 
+/** Max XP one session can stake; the server enforces the same limit. */
+export { MAX_STAKE_XP };
+
+/**
+ * XP currently locked in the Loss Aversion Vault. Read directly from storage to
+ * avoid importing the gamification store (which imports this module).
+ */
+function readActiveStakeXp(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = localStorage.getItem("dnd_stake_vault_v1");
+    const stake = raw ? Number(JSON.parse(raw)?.activeStakeXp) : 0;
+    return Number.isFinite(stake) ? Math.max(0, Math.min(MAX_STAKE_XP, Math.round(stake))) : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function recordCompletedSession(params: {
   mode: "focus" | "shortBreak" | "longBreak";
   plannedSeconds: number;
@@ -343,6 +364,7 @@ export function recordCompletedSession(params: {
     notes: params.notes,
     cycle: params.cycle,
     totalCycles: params.totalCycles,
+    stakeXp: params.mode === "focus" ? readActiveStakeXp() : 0,
   };
 
   const updated = [newRecord, ...sessions];
@@ -472,7 +494,18 @@ export function getSessionStats(): SessionStats {
       const rawSynced = localStorage.getItem("dnd_synced_streak");
       if (rawSynced) {
         const synced = JSON.parse(rawSynced);
-        if (typeof synced.currentStreak === "number" && synced.currentStreak > currentStreak) {
+        // The cloud streak only counts while it's alive: its last active day
+        // must be today or yesterday on this device.
+        const lastDay = typeof synced.lastActiveDate === "string" ? synced.lastActiveDate.slice(0, 10) : "";
+        const yesterday = new Date(now);
+        yesterday.setDate(yesterday.getDate() - 1);
+        const cloudStreakAlive =
+          lastDay === todayDateStr || lastDay === toLocalDateString(yesterday);
+        if (
+          cloudStreakAlive &&
+          typeof synced.currentStreak === "number" &&
+          synced.currentStreak > currentStreak
+        ) {
           currentStreak = synced.currentStreak;
         }
         if (typeof synced.longestStreak === "number" && synced.longestStreak > longestStreak) {

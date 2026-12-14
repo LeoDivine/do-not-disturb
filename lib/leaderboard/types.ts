@@ -4,7 +4,6 @@ export type LeaderboardTimeframe = "all_time" | "this_week" | "this_month";
 export interface LeaderboardUser {
   id: string;
   name: string;
-  email?: string | null;
   avatarUrl?: string | null;
   level: number;
   levelTitle: string;

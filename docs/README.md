@@ -44,7 +44,7 @@ Do Not Disturb is designed around four core principles:
 - **Database & ORM**: PostgreSQL with Prisma ORM 7 (`@prisma/adapter-pg` driver adapter)
 - **Browser Extension**: Chromium Manifest V3 (`declarativeNetRequest`, `alarms`, `storage`, content bridge)
 - **Audio & Focus Soundtrack**: Dual-engine audio architecture — procedural Web Audio API soundscapes (Gentle Rain, Focus Beats, Deep Space, Tibetan Chime) and official Spotify IFrame Embed Controller with AES-256-GCM session encryption
-- **Authentication**: Stateless HMAC-SHA256 signed session tokens with `scrypt` password hashing and HTTP-only cookies
+- **Authentication**: Auth.js (Credentials + Google) and HMAC-SHA256 signed cookies, both backed by revocable server-side sessions (`auth_sessions`), `scrypt` password hashing, and email verification via Resend
 - **Package Manager**: pnpm
 
 ---

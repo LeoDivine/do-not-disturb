@@ -2,80 +2,52 @@ import { cookies } from "next/headers";
 import { prisma } from "./prisma";
 import { auth, signIn, signOut } from "@/auth";
 import crypto from "crypto";
+import { hashPassword, verifyPassword } from "./auth/password";
+import { getAuthSecret } from "./auth/secret";
+import { createAuthSession, isAuthSessionActive, SESSION_TTL_MS } from "./auth/sessions";
 
 export { auth, signIn, signOut };
 
 const SESSION_COOKIE_NAME = "dnd_session_token";
 
-function getSecretKey(): string {
-	const secret =
-		process.env.AUTH_SECRET ||
-		process.env.NEXTAUTH_SECRET ||
-		process.env.BETTER_AUTH_SECRET;
+export { hashPassword, verifyPassword };
 
-	if (!secret && process.env.NODE_ENV === "production") {
-		throw new Error(
-			"FATAL: AUTH_SECRET or NEXTAUTH_SECRET environment variable is missing in production."
-		);
-	}
-
-	return secret || "dnd-secret-key-development-only-change-in-prod";
-}
+const USER_SELECT = {
+	id: true,
+	email: true,
+	name: true,
+	avatarUrl: true,
+	emailVerified: true,
+} as const;
 
 /**
- * Hashes a plaintext password using crypto scrypt.
+ * Starts a server-side session and returns a signed token naming it, so the
+ * login can later be revoked.
  */
-export function hashPassword(password: string): string {
-	const salt = crypto.randomBytes(16).toString("hex");
-	const derivedKey = crypto.scryptSync(password, salt, 64);
-	return `${salt}:${derivedKey.toString("hex")}`;
-}
-
-/**
- * Verifies a plaintext password against a stored hash.
- */
-export function verifyPassword(
-	password: string,
-	combinedHash: string,
-): boolean {
-	try {
-		const [salt, key] = combinedHash.split(":");
-		if (!salt || !key) return false;
-		const keyBuffer = Buffer.from(key, "hex");
-		const derivedKey = crypto.scryptSync(password, salt, 64);
-		if (keyBuffer.length !== derivedKey.length) return false;
-		return crypto.timingSafeEqual(keyBuffer, derivedKey);
-	} catch {
-		return false;
-	}
-}
-
-/**
- * Creates a signed token containing the userId, issuedAt and expiresAt timestamps.
- */
-export function createToken(userId: string): string {
+export async function createToken(userId: string): Promise<string> {
 	const now = Date.now();
-	const expiresAt = now + 30 * 24 * 60 * 60 * 1000; // 30 days
+	const sid = await createAuthSession(userId);
 	const payload = Buffer.from(
-		JSON.stringify({ userId, issuedAt: now, expiresAt }),
+		JSON.stringify({ userId, sid, issuedAt: now, expiresAt: now + SESSION_TTL_MS }),
 	).toString("base64url");
 	const signature = crypto
-		.createHmac("sha256", getSecretKey())
+		.createHmac("sha256", getAuthSecret())
 		.update(payload)
 		.digest("base64url");
 	return `${payload}.${signature}`;
 }
 
 /**
- * Verifies the signed token, checks expiration, and extracts the userId.
+ * Verifies the signed token and its expiry, and returns the user and session ids.
+ * Tokens issued before sessions existed carry no session id and are rejected.
  */
-export function verifyToken(token: string): string | null {
+export function verifyToken(token: string): { userId: string; sid: string } | null {
 	try {
 		const [payload, signature] = token.split(".");
 		if (!payload || !signature) return null;
 
 		const expectedSignature = crypto
-			.createHmac("sha256", getSecretKey())
+			.createHmac("sha256", getAuthSecret())
 			.update(payload)
 			.digest("base64url");
 
@@ -93,14 +65,16 @@ export function verifyToken(token: string): string | null {
 			Buffer.from(payload, "base64url").toString("utf-8"),
 		);
 
-		if (!data || !data.userId) return null;
+		if (!data || typeof data.userId !== "string" || typeof data.sid !== "string") {
+			return null;
+		}
 
 		// Enforce expiration check (30 days maximum lifespan)
 		if (typeof data.expiresAt === "number" && Date.now() > data.expiresAt) {
 			return null;
 		}
 
-		return data.userId || null;
+		return { userId: data.userId, sid: data.sid };
 	} catch {
 		return null;
 	}
@@ -114,35 +88,26 @@ export async function getCurrentUser() {
 	try {
 		// 1. Primary: check Auth.js (NextAuth) session
 		const session = await auth();
-		if (session?.user?.id) {
-			const user = await prisma.user.findUnique({
-				where: { id: session.user.id },
-				select: {
-					id: true,
-					email: true,
-					name: true,
-					avatarUrl: true,
-				},
-			});
-			if (user) return user;
+		if (session?.user?.id && session.sid) {
+			if (await isAuthSessionActive(session.sid, session.user.id)) {
+				const user = await prisma.user.findUnique({
+					where: { id: session.user.id },
+					select: USER_SELECT,
+				});
+				if (user) return user;
+			}
 		}
 
 		// 2. Fallback: check legacy session cookie during transition
 		const cookieStore = await cookies();
 		const legacyToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
 		if (legacyToken) {
-			const userId = verifyToken(legacyToken);
-			if (userId) {
-				const user = await prisma.user.findUnique({
-					where: { id: userId },
-					select: {
-						id: true,
-						email: true,
-						name: true,
-						avatarUrl: true,
-					},
+			const claims = verifyToken(legacyToken);
+			if (claims && (await isAuthSessionActive(claims.sid, claims.userId))) {
+				return prisma.user.findUnique({
+					where: { id: claims.userId },
+					select: USER_SELECT,
 				});
-				return user;
 			}
 		}
 
@@ -175,11 +140,30 @@ export function isSuperAdminEmail(email?: string | null): boolean {
 }
 
 /**
- * Returns the authenticated user only if they are a configured Superadmin, otherwise null.
+ * Ids of the server sessions behind the current request's cookies.
+ */
+export async function getCurrentSessionIds(): Promise<string[]> {
+	const ids: string[] = [];
+	try {
+		const session = await auth();
+		if (session?.sid) ids.push(session.sid);
+	} catch {
+		// no Auth.js session
+	}
+	const cookieStore = await cookies();
+	const legacyToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+	const claims = legacyToken ? verifyToken(legacyToken) : null;
+	if (claims) ids.push(claims.sid);
+	return ids;
+}
+
+/**
+ * Returns the authenticated user only if they are a configured Superadmin with
+ * a verified email, otherwise null.
  */
 export async function getSuperAdminUser() {
 	const user = await getCurrentUser();
-	if (!user || !isSuperAdminEmail(user.email)) {
+	if (!user || !user.emailVerified || !isSuperAdminEmail(user.email)) {
 		return null;
 	}
 	return user;

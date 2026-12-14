@@ -2,41 +2,25 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import { getCurrentUser } from "../../../lib/auth";
 import prisma from "../../../lib/prisma";
+import { rateLimit } from "../../../lib/rate-limit";
+import { resolveAcceptedChallenges } from "../../../lib/challenges/challenge-service";
+import { recomputeUserProgress } from "../../../lib/gamification/server-progress";
+import { storeSessions } from "../../../lib/sessions/server-sessions";
+import type { Challenge } from "../../../lib/generated/prisma/client";
 
-export interface ChallengeRecord {
-  id: string;
-  challengerId: string | null;
-  challengerName: string;
-  betXp: number;
-  status: "pending" | "accepted" | "won" | "lost";
-  accepterId?: string | null;
-  accepterName?: string;
-  createdAt: number;
-  acceptedAt?: number;
-  resolvedAt?: number;
-}
+const CHALLENGE_ID_RE = /^ch_[A-Za-z0-9_-]{6,40}$/;
 
-const PREFIX = "__challenge_";
-const REF_PREFIX = "__challenge_ref_";
-
-function makeActionType(id: string) {
-  return `${PREFIX}${id}__`;
-}
-
-function makeRefActionType(id: string) {
-  return `${REF_PREFIX}${id}__`;
-}
-
-function sanitizePublicChallenge(record: ChallengeRecord) {
+/** Public view: no user ids. Statuses stay lowercase for existing clients. */
+function toPublicChallenge(c: Challenge) {
   return {
-    id: record.id,
-    challengerName: record.challengerName,
-    betXp: record.betXp,
-    status: record.status,
-    accepterName: record.accepterName,
-    createdAt: record.createdAt,
-    acceptedAt: record.acceptedAt,
-    resolvedAt: record.resolvedAt,
+    id: c.id,
+    challengerName: c.challengerName,
+    betXp: c.betXp,
+    status: c.status.toLowerCase() as "pending" | "accepted" | "won" | "lost",
+    accepterName: c.accepterName ?? undefined,
+    createdAt: c.createdAt.getTime(),
+    acceptedAt: c.acceptedAt?.getTime(),
+    resolvedAt: c.resolvedAt?.getTime(),
   };
 }
 
@@ -45,14 +29,13 @@ export async function GET(req: NextRequest) {
     const id = req.nextUrl.searchParams.get("id");
 
     if (id) {
-      const row = await prisma.userShortcut.findFirst({
-        where: { actionType: makeActionType(id) },
-      });
-      if (!row || !row.keys?.[0]) {
+      const challenge = CHALLENGE_ID_RE.test(id)
+        ? await prisma.challenge.findUnique({ where: { id } })
+        : null;
+      if (!challenge) {
         return NextResponse.json({ error: "Challenge not found" }, { status: 404 });
       }
-      const parsed: ChallengeRecord = JSON.parse(row.keys[0]);
-      return NextResponse.json({ success: true, challenge: sanitizePublicChallenge(parsed) });
+      return NextResponse.json({ success: true, challenge: toPublicChallenge(challenge) });
     }
 
     const user = await getCurrentUser().catch(() => null);
@@ -60,55 +43,13 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: true, challenges: [] });
     }
 
-    const [sentRows, refRows] = await Promise.all([
-      prisma.userShortcut.findMany({
-        where: {
-          userId: user.id,
-          actionType: { startsWith: PREFIX },
-          NOT: { actionType: { startsWith: REF_PREFIX } },
-        },
-        orderBy: { updatedAt: "desc" },
-        take: 10,
-      }),
-      prisma.userShortcut.findMany({
-        where: {
-          userId: user.id,
-          actionType: { startsWith: REF_PREFIX },
-        },
-        orderBy: { updatedAt: "desc" },
-        take: 10,
-      }),
-    ]);
+    const challenges = await prisma.challenge.findMany({
+      where: { OR: [{ challengerId: user.id }, { accepterId: user.id }] },
+      orderBy: { createdAt: "desc" },
+      take: 10,
+    });
 
-    const refActionTypes = refRows
-      .map((r) => r.keys?.[0])
-      .filter((id): id is string => Boolean(id))
-      .map((id) => makeActionType(id));
-
-    const acceptedRows =
-      refActionTypes.length > 0
-        ? await prisma.userShortcut.findMany({
-            where: { actionType: { in: refActionTypes } },
-          })
-        : [];
-
-    const byId = new Map<string, ReturnType<typeof sanitizePublicChallenge>>();
-    for (const r of [...sentRows, ...acceptedRows]) {
-      if (r.keys?.[0]) {
-        try {
-          const parsed: ChallengeRecord = JSON.parse(r.keys[0]);
-          if (!byId.has(parsed.id)) {
-            byId.set(parsed.id, sanitizePublicChallenge(parsed));
-          }
-        } catch {}
-      }
-    }
-
-    const challenges = Array.from(byId.values())
-      .sort((a, b) => b.createdAt - a.createdAt)
-      .slice(0, 10);
-
-    return NextResponse.json({ success: true, challenges });
+    return NextResponse.json({ success: true, challenges: challenges.map(toPublicChallenge) });
   } catch (err) {
     console.error("Challenges GET error:", err);
     return NextResponse.json({ error: "Failed to load challenges" }, { status: 500 });
@@ -125,32 +66,31 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const limit = await rateLimit(`challenge:create:${user.id}`, 20, 60 * 60 * 1000);
+    if (!limit.ok) {
+      return NextResponse.json(
+        { error: "Too many challenges created. Try again later." },
+        { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
-    const betXp = Math.max(10, Math.min(500, Number(body.betXp) || 50));
+    const betXp = Math.max(10, Math.min(500, Math.round(Number(body.betXp)) || 50));
     const challengerName =
-      (typeof body.challengerName === "string" && body.challengerName.trim()) ||
+      (typeof body.challengerName === "string" && body.challengerName.trim().slice(0, 60)) ||
       user.name ||
       "A friend";
 
-    const id = `ch_${crypto.randomBytes(9).toString("base64url")}`;
-    const record: ChallengeRecord = {
-      id,
-      challengerId: user.id,
-      challengerName,
-      betXp,
-      status: "pending",
-      createdAt: Date.now(),
-    };
-
-    await prisma.userShortcut.create({
+    const challenge = await prisma.challenge.create({
       data: {
-        userId: user.id,
-        actionType: makeActionType(id),
-        keys: [JSON.stringify(record)],
+        id: `ch_${crypto.randomBytes(9).toString("base64url")}`,
+        challengerId: user.id,
+        challengerName,
+        betXp,
       },
     });
 
-    return NextResponse.json({ success: true, challenge: sanitizePublicChallenge(record) });
+    return NextResponse.json({ success: true, challenge: toPublicChallenge(challenge) });
   } catch (err) {
     console.error("Challenges POST error:", err);
     return NextResponse.json({ error: "Failed to create challenge" }, { status: 500 });
@@ -171,101 +111,78 @@ export async function PATCH(req: NextRequest) {
     const id = typeof body.id === "string" ? body.id.trim() : "";
     const action = body.action as "accept" | "won" | "lost" | undefined;
 
-    if (!id || (action !== "accept" && action !== "won" && action !== "lost")) {
+    if (!CHALLENGE_ID_RE.test(id) || (action !== "accept" && action !== "won" && action !== "lost")) {
       return NextResponse.json({ error: "Missing or invalid id/action" }, { status: 400 });
     }
 
-    const row = await prisma.userShortcut.findFirst({
-      where: { actionType: makeActionType(id) },
-    });
-
-    if (!row || !row.keys?.[0]) {
+    const existing = await prisma.challenge.findUnique({ where: { id } });
+    if (!existing) {
       return NextResponse.json({ error: "Challenge not found" }, { status: 404 });
     }
 
-    const existing: ChallengeRecord = JSON.parse(row.keys[0]);
-
     if (action === "accept") {
-      if (existing.challengerId && existing.challengerId === user.id) {
+      if (existing.challengerId === user.id) {
         return NextResponse.json(
           { error: "You cannot accept your own challenge." },
           { status: 400 }
         );
       }
-      if (existing.status !== "pending") {
+
+      // Conditional update so two people can't accept the same challenge
+      const result = await prisma.challenge.updateMany({
+        where: { id, status: "PENDING" },
+        data: {
+          status: "ACCEPTED",
+          accepterId: user.id,
+          accepterName: (user.name || "Friend").slice(0, 60),
+          acceptedAt: new Date(),
+        },
+      });
+      if (result.count === 0) {
         return NextResponse.json(
           { error: "This challenge has already been accepted or completed." },
           { status: 409 }
         );
       }
 
-      const updated: ChallengeRecord = {
-        ...existing,
-        status: "accepted",
-        accepterId: user.id,
-        accepterName: user.name || "Friend",
-        acceptedAt: Date.now(),
-      };
-
-      await prisma.$transaction([
-        prisma.userShortcut.update({
-          where: { id: row.id },
-          data: { keys: [JSON.stringify(updated)] },
-        }),
-        prisma.userShortcut.upsert({
-          where: {
-            userId_actionType: {
-              userId: user.id,
-              actionType: makeRefActionType(id),
-            },
-          },
-          create: {
-            userId: user.id,
-            actionType: makeRefActionType(id),
-            keys: [id],
-          },
-          update: {
-            keys: [id],
-          },
-        }),
-      ]);
-
+      const updated = await prisma.challenge.findUniqueOrThrow({ where: { id } });
       return NextResponse.json({
         success: true,
         persisted: true,
-        challenge: sanitizePublicChallenge(updated),
+        challenge: toPublicChallenge(updated),
       });
     }
 
-    // action === "won" | "lost"
-    if (existing.status !== "accepted") {
-      return NextResponse.json(
-        { error: "This challenge is not currently in progress." },
-        { status: 409 }
-      );
-    }
+    // "won" / "lost": the client is only signalling that its staked session
+    // ended. The outcome is decided from the stored session, not from `action`.
     if (existing.accepterId !== user.id) {
       return NextResponse.json(
         { error: "Only the user who accepted this challenge can resolve it." },
         { status: 403 }
       );
     }
+    if (existing.status !== "ACCEPTED") {
+      return NextResponse.json({
+        success: true,
+        persisted: true,
+        challenge: toPublicChallenge(existing),
+      });
+    }
 
-    const updated: ChallengeRecord = {
-      ...existing,
-      status: action,
-      resolvedAt: Date.now(),
-    };
+    // The finished session may not have been synced yet, so accept it here
+    if (body.session && typeof body.session === "object") {
+      const added = await storeSessions(user.id, [body.session]);
+      if (added > 0) await recomputeUserProgress(user.id);
+    }
+    await resolveAcceptedChallenges(user.id);
 
-    await prisma.userShortcut.update({
-      where: { id: row.id },
-      data: { keys: [JSON.stringify(updated)] },
-    });
-
+    const updated = await prisma.challenge.findUniqueOrThrow({ where: { id } });
     return NextResponse.json({
       success: true,
       persisted: true,
-      challenge: sanitizePublicChallenge(updated),
+      // Still "accepted" if the session hasn't reached the server; the next
+      // sync settles it.
+      challenge: toPublicChallenge(updated),
     });
   } catch (err) {
     console.error("Challenges PATCH error:", err);

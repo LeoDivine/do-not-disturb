@@ -12,10 +12,11 @@ All API endpoints are hosted under `/api` on the application domain:
 - Production: `https://www.donotdistrb.com/api`
 
 ### 1.2 Session Handling
-Authentication relies on an HTTP-only secure cookie named `dnd_session_token`:
-- **Format**: Signed token in the format `<base64urlPayload>.<hmacSignature>`.
-- **Payload**: `{ "userId": "<cuid>", "issuedAt": <timestamp> }`.
-- **Transmission**: Automatically handled by the browser on same-site requests. Bearer authorization headers are not required for web app requests.
+`getCurrentUser()` in `lib/auth.ts` accepts either of two HTTP-only cookies:
+- **Auth.js session** (`authjs.session-token`): issued by the Auth.js Credentials and Google providers (`/api/auth/[...nextauth]`). This is the primary sign-in path.
+- **`dnd_session_token`**: issued by `/api/auth/register` and the Google popup sign-in (`POST /api/auth/google`). Format `<base64urlPayload>.<hmacSignature>`, payload `{ "userId", "sid", "issuedAt", "expiresAt" }`, valid for 30 days.
+
+Every sign-in creates a row in `auth_sessions`, and both cookies carry its id (`sid`). Each request checks that the session exists, belongs to the user, is not revoked and has not expired, so sessions can be revoked server-side (logout, "sign out on all devices", or a Google sign-in taking over an unverified password account). Tokens without a `sid` are rejected. Bearer authorization headers are not used.
 
 ### 1.3 Response Standards
 - Successful responses return standard JSON bodies with HTTP `200` or `201`.
@@ -26,7 +27,7 @@ Authentication relies on an HTTP-only secure cookie named `dnd_session_token`:
 ## 2. Authentication Endpoints
 
 ### 2.1 Register New Account
-Creates a new user profile, sets the session cookie, and automatically migrates all guest-mode local state provided in `initialPayload` (timer settings, custom presets, shortcuts, master toggles, visualizer themes, active focus anchors, blocklists, focus session histories with retrospective notes, granular deflection event logs, Flow XP, and achievements).
+Creates a password account, signs it in and emails a verification link. Only `initialPayload.settings` is read (as the initial timer settings); the client then pushes the rest of its guest data through `POST /api/sync`. The account works immediately, but superadmin access requires a verified email. Rate-limited to 5 per hour per IP.
 
 - **Method**: `POST`
 - **Path**: `/api/auth/register`
@@ -60,56 +61,31 @@ Creates a new user profile, sets the session cookie, and automatically migrates 
     "id": "cm4abc1230000xyz",
     "email": "user@example.com",
     "name": "Alex Mercer",
-    "avatarUrl": null
-  }
+    "avatarUrl": null,
+    "emailVerified": false
+  },
+  "verificationSent": true
 }
 ```
 
 #### Error Codes
-- `400 Bad Request`: Email missing/invalid or password shorter than 6 characters.
+- `400 Bad Request`: Email missing/invalid or password not 8–128 characters.
+- `429 Too Many Requests`: Rate limit reached.
 - `409 Conflict`: An account with the specified email already exists.
 
 ---
 
 ### 2.2 Login User
-Authenticates user credentials and issues a signed session cookie.
-
-- **Method**: `POST`
-- **Path**: `/api/auth/login`
-- **Content-Type**: `application/json`
-
-#### Request Body
-```json
-{
-  "email": "user@example.com",
-  "password": "strongPassword123"
-}
-```
-
-#### Response (200 OK)
-```json
-{
-  "success": true,
-  "user": {
-    "id": "cm4abc1230000xyz",
-    "email": "user@example.com",
-    "name": "Alex Mercer",
-    "avatarUrl": null
-  }
-}
-```
-
-#### Error Codes
-- `400 Bad Request`: Email or password omitted.
-- `401 Unauthorized`: Invalid email or password combination.
+Email/password sign-in goes through the Auth.js Credentials provider (`signIn("credentials")` from `next-auth/react`, handled by `/api/auth/[...nextauth]`). It is rate-limited per IP and per email. There is no separate `/api/auth/login` route.
 
 ---
 
 ### 2.3 Logout User
-Clears the session cookie and invalidates the browser session.
+Revokes the current server session and clears the session cookies. With `{ "all": true }`, revokes every session of the signed-in user ("sign out on all devices").
 
 - **Method**: `POST`
 - **Path**: `/api/auth/logout`
+- **Body (optional)**: `{ "all": true }`
 
 #### Response (200 OK)
 ```json
@@ -134,7 +110,8 @@ Returns the authenticated user details for the active session.
     "id": "cm4abc1230000xyz",
     "email": "user@example.com",
     "name": "Alex Mercer",
-    "avatarUrl": null
+    "avatarUrl": null,
+    "emailVerified": true
   }
 }
 ```
@@ -149,11 +126,27 @@ Returns the authenticated user details for the active session.
 
 ---
 
-### 2.5 Google OAuth Login
-Endpoint for initiating or receiving Google OAuth authentication flows.
+### 2.5 Google Sign-In
+- **`GET /api/auth/google`**: returns `{ "configured": boolean, "clientId": string | null }` for the browser popup.
+- **`POST /api/auth/google`**: body `{ "accessToken": "<GIS access token>" }`. The token must be issued to this app's client ID and belong to a verified Google email. Responds like register. Guest data is merged afterwards by the client's `POST /api/sync`.
+- If the popup is blocked, the client falls back to the Auth.js Google provider redirect (`/api/auth/signin/google`).
+- Both Google paths mark the account's email as verified. If the email belonged to an **unverified** password account, its password is removed and its sessions are revoked, since that account may have been registered by someone who doesn't own the address.
 
-- **Method**: `POST`
-- **Path**: `/api/auth/google`
+---
+
+### 2.6 Password Reset
+- **`POST /api/auth/password-reset`**: body `{ "email" }`. Emails a reset link valid for 1 hour if the account exists. The response is the same whether or not it does, so it can't be used to find registered emails. Limited to 10 per hour per IP and 3 emails per hour per address.
+- **`POST /api/auth/password-reset/confirm`**: body `{ "token", "password" }` (8–128 characters). Sets the new password, marks the email verified (the link proves ownership), and **signs out every existing session**. Returns `{ "success": true, "email" }`; the reset page then signs in with the new password. Tokens are single-use and stored only as SHA-256 hashes.
+- The link opens `/reset-password?token=…`.
+
+### 2.7 Delete Account
+- **`DELETE /api/account`**: signed-in only. Body `{ "confirmEmail": "<the account email>" }`. Permanently deletes the user and all cloud data (sessions, XP, achievements, blocklist, shortcuts, settings, preferences, challenges sent, login sessions); the user's name is removed from challenges they accepted. Clears the session cookies. Limited to 5 attempts per hour.
+
+### 2.8 Email Verification
+- **`GET /api/auth/verify-email?token=…`**: the link from the verification email. Tokens are single-use, stored only as SHA-256 hashes, and expire after 24 hours. Redirects to `/?verified=1` on success or `/?verified=0` if the link is invalid or expired; the app shows the result in the sync modal.
+- **`POST /api/auth/verify-email`**: signed-in only. Sends a new link (replacing older ones). Limited to 3 per hour per user. Returns `{ "success": true }`, `{ "success": true, "alreadyVerified": true }`, or `429` / `502` errors.
+
+Emails are sent through Resend (`RESEND_API_KEY`, `EMAIL_FROM`). Without a key in development, the message is printed to the server console.
 
 ---
 
@@ -362,7 +355,7 @@ Binary ZIP stream of the `extension/` directory.
 ## 5. Live Timer Telemetry Endpoint
 
 ### 5.1 Report Active Timer Status
-Reports real-time timer state transitions (`start`, `pause`, `heartbeat`, `stop`) for the Superadmin live feed. Supports both authenticated Cloud Sync users and zero-PII ephemeral local guest sessions (`ephemeralGuestId` scoped to `sessionStorage`). Raw focus goals/intent strings are never transmitted; only a boolean `hasAnchor` indicator is sent.
+Reports real-time timer state transitions (`start`, `pause`, `heartbeat`, `stop`) for the Superadmin live feed. Supports both authenticated Cloud Sync users and anonymous guests. A guest without a valid `guestToken` gets a new server-signed one in the response; the browser keeps it in `sessionStorage` for that tab only. Because the token is signed, nobody can overwrite another guest's row by guessing its id. Rate-limited to 60 updates per minute. Raw focus goals/intent strings are never transmitted; only a boolean `hasAnchor` indicator is sent.
 
 - **Method**: `POST`
 - **Path**: `/api/timer/status`
@@ -380,7 +373,7 @@ Reports real-time timer state transitions (`start`, `pause`, `heartbeat`, `stop`
   "cycle": 1,
   "totalCycles": 4,
   "hasAnchor": true,
-  "ephemeralGuestId": "anon_8f3k9a1b"
+  "guestToken": "3F9A1B7C2D4E.Xb2k..."
 }
 ```
 
@@ -389,9 +382,11 @@ Reports real-time timer state transitions (`start`, `pause`, `heartbeat`, `stop`
 {
   "ok": true,
   "synced": true,
-  "active": true
+  "active": true,
+  "guestToken": "3F9A1B7C2D4E.Xb2k..."
 }
 ```
+`guestToken` is only present when a new guest token was issued.
 
 ---
 
@@ -804,36 +799,38 @@ Computes real-time rankings across all participants based on focus XP, deep work
 
 ## 9. Friend Focus Challenges (`/api/challenges`)
 
-Creates, fetches, and resolves head-to-head XP Focus Challenges stored in the database (`UserShortcut` metadata keys prefixed with `__challenge_`).
+Creates, fetches, and resolves head-to-head XP Focus Challenges, stored in the `challenges` table. Outcomes are decided by the server from the accepter's stored sessions, never from what the client claims.
 
 ### 9.1 Fetch Challenge(s)
 - **Method**: `GET`
 - **Path**: `/api/challenges` (or `/api/challenges?id=<challengeId>`)
 - **Behavior**:
   - When `id` is provided, returns `{ success: true, challenge }` for that specific challenge link.
-  - Without `id`, returns `{ success: true, challenges: [...] }` listing the signed-in user's recent sent challenges.
+  - Without `id`, returns `{ success: true, challenges: [...] }` listing the signed-in user's recent challenges (sent or accepted).
 
 ### 9.2 Create Challenge (Auth Required)
 - **Method**: `POST`
 - **Path**: `/api/challenges`
 - **Auth**: Requires an authenticated user (`401 Unauthorized` if signed out).
-- **Body**: `{ "betXp": 50, "challengerName": "Alex" }`
+- **Body**: `{ "betXp": 50, "challengerName": "Alex" }` (`betXp` is clamped to 10–500). Rate-limited to 20 per hour.
 - **Response**: `{ "success": true, "challenge": { "id": "ch_...", "betXp": 50, "status": "pending", ... } }`
 
 ### 9.3 Accept or Resolve Challenge
 - **Method**: `PATCH`
 - **Path**: `/api/challenges`
-- **Body**: `{ "id": "ch_...", "action": "accept" | "won" | "lost", "accepterName": "Sam" }`
-- **Behavior**: Updates the challenge status to `"accepted"`, `"won"` (completed), or `"lost"` (quit early) so the challenger sees live status updates.
+- **Body**: `{ "id": "ch_...", "action": "accept" | "won" | "lost", "accepterName": "Sam", "session": { ...optional finished session } }`
+- **accept**: any signed-in user except the challenger; only while the challenge is pending (`409` if someone else accepted first).
+- **won / lost**: only the accepter (`403` otherwise), only once accepted. The optional `session` is stored like a synced session; the server then resolves the challenge from the first staked FOCUS session finished after acceptance: `won` if it was completed, `lost` if it was stopped early. The `action` value itself does not decide the outcome. Challenges are also resolved on every `POST /api/sync`.
 
 ---
 
 ## 10. Sync Extensions & Defaults (`/api/sync`)
 
 - `settings.lockSettingsDuringFocus` defaults to `true` across local settings, sync sanitization, and PostgreSQL (`user_settings`).
-- Additional synced fields stored via metadata shortcuts:
-  - `settings.adaptiveIntervals` (`__adaptive_intervals__`): Enables **Smart Session Lengths**.
-  - `intentWhitelist` (`__intent_whitelist__`): Array of allowed work-reason keywords for 10-minute passes on `/blocked`.
-  - `stakeVault` (`__stake_vault__`): **Focus Challenge** win/loss totals and active XP bet.
-
-
+- Preferences are stored one row per key in `user_preferences` (keys: `visual_mode`, `shortcuts_enabled`, `primary_anchor`, `session_intent`, `session_milestones`, `adaptive_intervals`, `intent_whitelist`, `stake_vault`, `spotify_prefs`, `time_zone`). `user_shortcuts` holds only real keyboard shortcuts.
+  - `settings.adaptiveIntervals` (`adaptive_intervals`): Enables **Smart Session Lengths**.
+  - `intentWhitelist` (`intent_whitelist`): Array of allowed work-reason keywords for 10-minute passes on `/blocked`.
+  - `stakeVault` (`stake_vault`): **Focus Challenge** win/loss totals and active XP bet.
+  - `timeZone` (`time_zone`): IANA time zone, used to compute streak days on the server.
+- XP, level, streaks, shield totals and **achievements** in the response are **computed by the server** by replaying stored sessions through `lib/gamification/xp-rules.ts`; client-sent totals and achievement lists are ignored. Each session's `stakeXp` (0–500) is won or lost when the session is completed or stopped.
+- Pushed sessions are rejected if they end in the future (beyond 5 minutes of clock drift) or if a focus session's focused time overlaps another focus session, already stored or in the same push.

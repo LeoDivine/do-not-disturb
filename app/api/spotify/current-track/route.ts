@@ -10,6 +10,12 @@ export async function GET(req: NextRequest) {
     trackId = uri.replace("spotify:track:", "").split("?")[0];
   }
 
+  // Spotify ids are base62; anything else could steer the authenticated
+  // request to another API path (e.g. "../me/player")
+  if (trackId && !/^[A-Za-z0-9]{1,64}$/.test(trackId)) {
+    return NextResponse.json({ error: "Invalid track id" }, { status: 400 });
+  }
+
   const { session } = await getValidSpotifySession();
 
   // 1. If a specific track ID is requested

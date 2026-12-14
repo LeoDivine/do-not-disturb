@@ -18,6 +18,11 @@ export default function SyncModal() {
     login,
     loginWithGoogle,
     register,
+    logout,
+    resendVerificationEmail,
+    requestPasswordReset,
+    deleteAccount,
+    verificationNotice,
     exportBackup,
     importBackup,
   } = useSync();
@@ -35,6 +40,14 @@ export default function SyncModal() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [backupNotice, setBackupNotice] = useState<string | null>(null);
+  const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
+  const [isResending, setIsResending] = useState(false);
+  const [isSigningOutAll, setIsSigningOutAll] = useState(false);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
+  const [showDeleteAccount, setShowDeleteAccount] = useState(false);
+  const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   // Close on Escape key (global close-all-overlays event)
   useCloseOnEscape(isModalOpen, closeSyncModal);
@@ -45,6 +58,50 @@ export default function SyncModal() {
   }, [isSignUp, isModalOpen]);
 
   if (!isModalOpen) return null;
+
+  const handleResendVerification = async () => {
+    setIsResending(true);
+    const res = await resendVerificationEmail();
+    setIsResending(false);
+    setVerifyMessage(
+      res.success ? "Verification email sent. Check your inbox." : res.error || "Could not send the email."
+    );
+  };
+
+  const handleForgotPassword = async () => {
+    setErrorMessage(null);
+    if (!email.trim()) {
+      setResetNotice("Enter your email above first, then choose \u201cForgot password?\u201d again.");
+      return;
+    }
+    const res = await requestPasswordReset(email.trim());
+    setResetNotice(
+      res.success
+        ? "If an account exists for that email, a reset link is on its way."
+        : res.error || "Could not send the email."
+    );
+  };
+
+  const handleDeleteAccount = async () => {
+    setDeleteError(null);
+    setIsDeleting(true);
+    const res = await deleteAccount(deleteConfirmEmail);
+    setIsDeleting(false);
+    if (!res.success) {
+      setDeleteError(res.error || "Could not delete your account.");
+      return;
+    }
+    setShowDeleteAccount(false);
+    setDeleteConfirmEmail("");
+    closeSyncModal();
+  };
+
+  const handleSignOutEverywhere = async () => {
+    setIsSigningOutAll(true);
+    await logout(false, true);
+    setIsSigningOutAll(false);
+    closeSyncModal();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,6 +197,40 @@ export default function SyncModal() {
               Your blocklist, shortcuts, streaks, goals, Flow XP, and level are in sync with your account.
             </p>
 
+            {verificationNotice && (
+              <div
+                role="status"
+                className={`w-full mt-4 p-3 rounded-xl border text-[11px] text-left ${
+                  verificationNotice === "verified"
+                    ? "border-emerald-300/60 bg-emerald-50 text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    : "border-amber-300/60 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300"
+                }`}
+              >
+                {verificationNotice === "verified"
+                  ? "Your email address is confirmed."
+                  : "That confirmation link is invalid or has expired. Request a new one below."}
+              </div>
+            )}
+
+            {user.emailVerified === false && (
+              <div className="w-full mt-4 p-3 rounded-xl border border-amber-300/60 bg-amber-50 dark:border-amber-800/60 dark:bg-amber-950/40 text-left">
+                <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                  Please confirm your email address. We sent a link to {user.email}.
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResendVerification}
+                  disabled={isResending}
+                  className="mt-2 text-[11px] font-semibold underline text-amber-900 dark:text-amber-200 cursor-pointer disabled:opacity-50"
+                >
+                  {isResending ? "Sending..." : "Resend confirmation email"}
+                </button>
+                {verifyMessage && (
+                  <div className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">{verifyMessage}</div>
+                )}
+              </div>
+            )}
+
             {/* Sync Status Card */}
             <div className="w-full mt-6 p-4 rounded-2xl border bg-slate-50/70 dark:bg-[#131b27] border-slate-200/80 dark:border-[#1e2a3b] text-left flex items-center justify-between">
               <div className="min-w-0 pr-3">
@@ -204,6 +295,63 @@ export default function SyncModal() {
               <p className="text-[11px] text-slate-400 dark:text-slate-500 py-1.5">
                 Signed in as {user.email || user.name}. Use your avatar menu to manage your account.
               </p>
+
+              <button
+                type="button"
+                onClick={handleSignOutEverywhere}
+                disabled={isSigningOutAll}
+                className="text-[11px] text-slate-400 hover:text-red-500 dark:text-slate-500 dark:hover:text-red-400 underline cursor-pointer disabled:opacity-50"
+              >
+                {isSigningOutAll ? "Signing out..." : "Sign out on all devices"}
+              </button>
+
+              {!showDeleteAccount ? (
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteAccount(true)}
+                  className="text-[11px] text-slate-400 hover:text-red-500 dark:text-slate-500 dark:hover:text-red-400 underline cursor-pointer"
+                >
+                  Delete account
+                </button>
+              ) : (
+                <div className="w-full mt-2 p-3 rounded-xl border border-rose-300/60 bg-rose-50 dark:border-rose-900/60 dark:bg-rose-950/30 text-left flex flex-col gap-2">
+                  <p className="text-[11px] text-rose-800 dark:text-rose-300">
+                    This permanently deletes your account and everything synced to it: focus history, XP,
+                    achievements, blocklist, shortcuts and settings. Data on this device is cleared too. It
+                    can&apos;t be undone. Type <strong>{user.email}</strong> to confirm.
+                  </p>
+                  <input
+                    type="email"
+                    value={deleteConfirmEmail}
+                    onChange={(e) => setDeleteConfirmEmail(e.target.value)}
+                    placeholder="Your account email"
+                    aria-label="Type your account email to confirm"
+                    className="w-full px-3 py-2 rounded-lg text-xs border border-rose-200 dark:border-rose-900 bg-white dark:bg-[#121924]"
+                  />
+                  {deleteError && <p role="alert" className="text-[11px] text-rose-700 dark:text-rose-400">{deleteError}</p>}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={handleDeleteAccount}
+                      disabled={isDeleting || deleteConfirmEmail.trim().toLowerCase() !== (user.email || "").toLowerCase()}
+                      className="flex-1 py-2 rounded-lg text-[11px] font-semibold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isDeleting ? "Deleting..." : "Delete permanently"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowDeleteAccount(false);
+                        setDeleteConfirmEmail("");
+                        setDeleteError(null);
+                      }}
+                      className="flex-1 py-2 rounded-lg text-[11px] text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -307,10 +455,10 @@ export default function SyncModal() {
                 <input
                   type={showPassword ? "text" : "password"}
                   required
-                  minLength={6}
+                  minLength={isSignUp ? 8 : undefined}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isSignUp ? "Create a password (min 6 characters)" : "Your password"}
+                  placeholder={isSignUp ? "Create a password (min 8 characters)" : "Your password"}
                   className="w-full pl-3.5 pr-10 py-2.5 rounded-xl text-xs border border-slate-200 dark:border-[#222d3d] bg-slate-50/60 dark:bg-[#121924] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500 transition-all"
                 />
                 <button
@@ -332,6 +480,23 @@ export default function SyncModal() {
                   )}
                 </button>
               </div>
+
+              {!isSignUp && (
+                <div className="text-right -mt-1">
+                  <button
+                    type="button"
+                    onClick={handleForgotPassword}
+                    className="text-[11px] text-slate-500 dark:text-slate-400 hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                  {resetNotice && (
+                    <p role="status" className="mt-1 text-[11px] text-left text-slate-500 dark:text-slate-400">
+                      {resetNotice}
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Primary Action Button */}
               <button

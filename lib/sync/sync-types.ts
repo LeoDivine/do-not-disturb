@@ -69,6 +69,8 @@ export interface SyncPayload {
   deflectionLogs?: DeflectionLogPayload[];
   intentWhitelist?: string[];
   stakeVault?: StakeVaultState;
+  /** IANA time zone of the device, used to place sessions on calendar days. */
+  timeZone?: string;
   exportedAt?: string;
   version?: string;
 }

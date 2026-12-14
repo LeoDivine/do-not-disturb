@@ -45,9 +45,39 @@ let lastFlowHeartbeatAt = 0;
 let flowConsecutiveActiveIntervals = 0;
 let suppressNextContextPenalty = false;
 
+const FLOW_PROTECT_ALARM = "dnd_flow_protect_expiry";
+const FLOW_PROTECT_MINUTES = 25;
+
+// Hosts that belong to the Do Not Disturb web app. Anything else must never be
+// treated as the app origin or used as a redirect target.
+const APP_DOMAINS = ["donotdistrb.com", "do-not-disturb.vercel.app"];
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+function isAppHost(hostname) {
+  const host = String(hostname || "").toLowerCase();
+  if (LOCAL_HOSTS.includes(host)) return true;
+  return APP_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+}
+
+function isAppUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    // Hosted app must be served over HTTPS; plain HTTP is only allowed locally
+    if (parsed.protocol === "http:" && !LOCAL_HOSTS.includes(parsed.hostname.toLowerCase())) {
+      return false;
+    }
+    return isAppHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 // Helper to record and persist active web app origin dynamically
 async function recordActiveOrigin(urlOrOrigin) {
   if (!urlOrOrigin || typeof urlOrOrigin !== "string") return;
+  // Content scripts run on every site; only the web app itself may set the origin
+  if (!isAppUrl(urlOrOrigin)) return;
   try {
     const parsed = new URL(urlOrOrigin);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
@@ -72,6 +102,16 @@ async function init() {
     const session = data.dnd_session;
     const now = Date.now();
     const isRunning = session && session.status === "running" && session.endsAt && session.endsAt > now;
+
+    // Repair values saved by older versions, which could record any site as the app origin
+    if (data.dnd_app_origin && !isAppUrl(data.dnd_app_origin)) {
+      data.dnd_app_origin = PRODUCTION_ORIGIN;
+      await chrome.storage.local.set({ dnd_app_origin: PRODUCTION_ORIGIN });
+    }
+    if (data.dnd_redirect && !data.dnd_redirect.startsWith("chrome-extension:") && !isAppUrl(data.dnd_redirect)) {
+      data.dnd_redirect = DEFAULT_REDIRECT;
+      await chrome.storage.local.set({ dnd_redirect: DEFAULT_REDIRECT });
+    }
 
     currentState.appOrigin = data.dnd_app_origin || PRODUCTION_ORIGIN;
 
@@ -129,6 +169,7 @@ async function clearBlockingRules() {
     currentState.blockedDomains = [];
 
     await chrome.alarms.clear(SESSION_ALARM);
+    await chrome.alarms.clear(FLOW_PROTECT_ALARM);
     await chrome.storage.local.set({
       dnd_blocking: false,
       dnd_session: null,
@@ -152,14 +193,8 @@ function getSafeRedirectUrl(candidateUrl) {
     if (parsed.protocol === "chrome-extension:") {
       return candidateUrl;
     }
-    // Allow local development hostnames
-    const hostname = parsed.hostname.toLowerCase();
-    const isLocal = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
-    if (isLocal && (parsed.protocol === "http:" || parsed.protocol === "https:")) {
-      return candidateUrl;
-    }
-    // For hosted web app, require HTTPS or HTTP and strictly /blocked path
-    if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.pathname.startsWith("/blocked")) {
+    // Only redirect to the web app's own /blocked page
+    if (isAppUrl(candidateUrl) && parsed.pathname.startsWith("/blocked")) {
       return candidateUrl;
     }
     return currentState.redirectUrl || fallback;
@@ -222,15 +257,7 @@ async function applyBlockingRules(domains, redirectUrl = DEFAULT_REDIRECT) {
             const tabHost = tabUrl.hostname.toLowerCase().replace(/^www\./, "");
             
             // Never deflect app/internal hosts
-            if (
-              tabHost === "localhost" ||
-              tabHost === "127.0.0.1" ||
-              tabHost === "[::1]" ||
-              tabHost.endsWith(".donotdistrb.com") ||
-              tabHost === "donotdistrb.com" ||
-              tabHost.endsWith(".donotdisturb.com") ||
-              tabHost === "donotdisturb.com"
-            ) {
+            if (isAppHost(tabHost)) {
               continue;
             }
 
@@ -475,11 +502,14 @@ async function handleActivityHeartbeat(message) {
   // Auto-protect deep flow state if not already blocking
   if (state === "deep_flow" && !currentState.isBlockingActive) {
     const stored = await chrome.storage.local.get(["dnd_saved_domains", "dnd_flow_protect_enabled"]);
-    const autoProtectEnabled = stored.dnd_flow_protect_enabled !== false;
+    // Opt-in only: blocking without a focus session must be an explicit user choice
+    const autoProtectEnabled = stored.dnd_flow_protect_enabled === true;
     const savedDomains = Array.isArray(stored.dnd_saved_domains) ? stored.dnd_saved_domains : [];
 
     if (autoProtectEnabled && savedDomains.length > 0) {
       await applyBlockingRules(savedDomains, currentState.redirectUrl);
+      // No focus session owns these rules, so give them their own expiry
+      chrome.alarms.create(FLOW_PROTECT_ALARM, { delayInMinutes: FLOW_PROTECT_MINUTES });
       protectedAutomatically = true;
       if (chrome.notifications && chrome.notifications.create) {
         chrome.notifications.create(`dnd-flow-${now}`, {
@@ -776,6 +806,12 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === SESSION_ALARM) {
     console.log("[DND Extension] Focus session timer reached 0:00. Automatically unblocking.");
     await clearBlockingRules();
+  } else if (alarm.name === FLOW_PROTECT_ALARM) {
+    // Only lift auto-protection if a real focus session hasn't taken over the rules
+    if (!currentState.activeSession || currentState.activeSession.status !== "running") {
+      await clearBlockingRules();
+      currentState.flowState.protectedAutomatically = false;
+    }
   } else if (alarm.name.startsWith(INTENT_ALARM_PREFIX)) {
     const parts = alarm.name.split("::");
     const ruleId = Number(parts[1]);
@@ -829,13 +865,7 @@ if (chrome.tabs) {
           url.startsWith("https://")
         ) {
           const parsed = new URL(url);
-          const host = parsed.hostname.toLowerCase();
-          const isAppHost =
-            host === "localhost" ||
-            host === "127.0.0.1" ||
-            host.endsWith("donotdistrb.com") ||
-            host.endsWith("donotdisturb.com");
-          if (!isAppHost) {
+          if (!isAppHost(parsed.hostname)) {
             chrome.tabs
               .sendMessage(activeInfo.tabId, {
                 type: "DND_SHOW_CONTEXT_PENALTY",

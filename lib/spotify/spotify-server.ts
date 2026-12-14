@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import type { NextRequest } from "next/server";
 import crypto from "crypto";
+import { getAuthSecret } from "../auth/secret";
 
 export const SPOTIFY_TOKEN_COOKIE = "dnd_spotify_session";
 export const SPOTIFY_OAUTH_STATE_COOKIE = "dnd_spotify_oauth_state";
@@ -49,12 +50,7 @@ export interface StoredSpotifySession {
 }
 
 function getSecretKey(): Buffer {
-  const raw =
-    process.env.AUTH_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    process.env.BETTER_AUTH_SECRET ||
-    "dnd-secret-key-development-only-change-in-prod";
-  return crypto.createHash("sha256").update(raw).digest();
+  return crypto.createHash("sha256").update(getAuthSecret()).digest();
 }
 
 export function getSpotifyCredentials() {

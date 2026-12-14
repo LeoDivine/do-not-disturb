@@ -147,7 +147,10 @@ export function getStoredBlocklist(): BlocklistEndpoint[] {
 	}
 }
 
-export function saveStoredBlocklist(endpoints: BlocklistEndpoint[]): void {
+export function saveStoredBlocklist(
+	endpoints: BlocklistEndpoint[],
+	options: { skipCloudSync?: boolean } = {},
+): void {
 	if (typeof window === "undefined") return;
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(endpoints));
@@ -156,8 +159,8 @@ export function saveStoredBlocklist(endpoints: BlocklistEndpoint[]): void {
 			new CustomEvent("dnd-blocklist-updated", { detail: endpoints }),
 		);
 
-		// Seamless background sync if authenticated
-		if (typeof fetch !== "undefined" && navigator.onLine) {
+		// Seamless background sync if authenticated (skipped when the data came from the cloud)
+		if (!options.skipCloudSync && typeof fetch !== "undefined" && navigator.onLine) {
 			fetch("/api/sync", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -220,8 +223,22 @@ export function toggleDomainActive(id: string): BlocklistEndpoint[] {
 
 export function removeDomainFromBlocklist(id: string): BlocklistEndpoint[] {
 	const current = getStoredBlocklist();
+	const removed = current.find((item) => item.id === id);
 	const updated = current.filter((item) => item.id !== id);
 	saveStoredBlocklist(updated);
+
+	// The bulk sync only adds/updates, so deletions must be sent explicitly or
+	// the next cloud pull would bring the site back.
+	const removedUrl = removed ? removed.url || removed.domain : null;
+	if (removedUrl && typeof fetch !== "undefined" && navigator.onLine) {
+		fetch("/api/sync/blocklist", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ url: removedUrl, action: "delete" }),
+		}).catch(() => {
+			// Guest mode / offline: removal is local only
+		});
+	}
 	return updated;
 }
 

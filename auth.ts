@@ -3,41 +3,20 @@ import type { DefaultSession } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 import { prisma } from "./lib/prisma";
-import crypto from "crypto";
+import { verifyPassword } from "./lib/auth/password";
+import { getAuthSecret } from "./lib/auth/secret";
+import { getClientIp, rateLimit } from "./lib/rate-limit";
+import { createAuthSession } from "./lib/auth/sessions";
+import { findOrCreateGoogleUser } from "./lib/auth/google-user";
 
 declare module "next-auth" {
   interface Session {
     user: {
       id: string;
     } & DefaultSession["user"];
+    /** Server-side session id (auth_sessions), checked on every request. */
+    sid?: string;
   }
-}
-
-function verifyPassword(password: string, combinedHash: string): boolean {
-  try {
-    const [salt, key] = combinedHash.split(":");
-    if (!salt || !key) return false;
-    const keyBuffer = Buffer.from(key, "hex");
-    const derivedKey = crypto.scryptSync(password, salt, 64);
-    return crypto.timingSafeEqual(keyBuffer, derivedKey);
-  } catch {
-    return false;
-  }
-}
-
-function getAuthSecret(): string {
-  const secret =
-    process.env.AUTH_SECRET ||
-    process.env.NEXTAUTH_SECRET ||
-    process.env.BETTER_AUTH_SECRET;
-
-  if (!secret && process.env.NODE_ENV === "production") {
-    throw new Error(
-      "FATAL: AUTH_SECRET or NEXTAUTH_SECRET environment variable is missing in production."
-    );
-  }
-
-  return secret || "dnd-secret-key-development-only-change-in-prod";
 }
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
@@ -65,14 +44,25 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         email: { label: "Email", type: "email" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
+      async authorize(credentials, request) {
+        if (
+          typeof credentials?.email !== "string" ||
+          typeof credentials?.password !== "string" ||
+          credentials.email.length > 254 ||
+          credentials.password.length > 128
+        ) {
           return null;
         }
 
-        const normalizedEmail = (credentials.email as string)
-          .trim()
-          .toLowerCase();
+        const normalizedEmail = credentials.email.trim().toLowerCase();
+
+        // Throttle password guessing per IP and per account
+        const ip = request ? getClientIp(request.headers) : "unknown";
+        const byIp = await rateLimit(`login:ip:${ip}`, 20, 15 * 60 * 1000);
+        const byEmail = await rateLimit(`login:email:${normalizedEmail}`, 10, 15 * 60 * 1000);
+        if (!byIp.ok || !byEmail.ok) {
+          return null;
+        }
         const user = await prisma.user.findUnique({
           where: { email: normalizedEmail },
         });
@@ -100,69 +90,37 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     }),
   ],
   callbacks: {
-    async signIn({ user, account }) {
+    async signIn({ user, account, profile }) {
       if (account?.provider === "google") {
         const email = user.email?.trim().toLowerCase();
         if (!email) return false;
+        // Accounts are matched by email, so the address must be verified by Google
+        if (profile?.email_verified !== true) return false;
 
-        let dbUser = await prisma.user.findUnique({
-          where: { email },
+        const dbUser = await findOrCreateGoogleUser({
+          email,
+          name: user.name,
+          avatarUrl: user.image,
         });
-
-        if (!dbUser) {
-          dbUser = await prisma.user.create({
-            data: {
-              email,
-              name: user.name || "Google User",
-              avatarUrl: user.image || null,
-              settings: {
-                create: {
-                  deepFocusMinutes: 25,
-                  shortBreakMinutes: 5,
-                  longBreakMinutes: 15,
-                },
-              },
-              streak: {
-                create: {
-                  currentStreak: 1,
-                  longestStreak: 1,
-                  totalFocusHours: 0,
-                },
-              },
-            },
-          });
-        } else {
-          const updates: { name?: string; avatarUrl?: string } = {};
-          if (user.name && (!dbUser.name || dbUser.name === "Google User")) {
-            updates.name = user.name;
-          }
-          if (
-            user.image &&
-            (!dbUser.avatarUrl || dbUser.avatarUrl.includes("default-user"))
-          ) {
-            updates.avatarUrl = user.image;
-          }
-          if (Object.keys(updates).length > 0) {
-            await prisma.user.update({
-              where: { id: dbUser.id },
-              data: updates,
-            });
-          }
-        }
 
         user.id = dbUser.id;
       }
       return true;
     },
     async jwt({ token, user }) {
+      // `user` is only present at sign-in: start a revocable server session
       if (user?.id) {
         token.id = user.id;
+        token.sid = await createAuthSession(user.id);
       }
       return token;
     },
     async session({ session, token }) {
       if (session.user && token?.id) {
         session.user.id = token.id as string;
+      }
+      if (typeof token?.sid === "string") {
+        session.sid = token.sid;
       }
       return session;
     },

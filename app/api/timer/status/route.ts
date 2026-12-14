@@ -1,7 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma";
 import { getCurrentUser } from "../../../../lib/auth";
+import { getClientIp, rateLimit } from "../../../../lib/rate-limit";
+import { clampInt } from "../../../../lib/sync/server-sync";
+import {
+	issueGuestToken,
+	sweepStaleLiveTimers,
+	verifyGuestToken,
+} from "../../../../lib/live-timers";
 
+/**
+ * Reports the caller's live timer so the admin dashboard can show who is
+ * focusing right now. One row per signed-in user or per anonymous guest tab.
+ *
+ * Guests identify their row with a token this server signed (`guestToken`).
+ * A guest without a valid one gets a fresh token in the response, so nobody
+ * can overwrite another guest's row by guessing its id.
+ */
 export async function POST(req: NextRequest) {
 	try {
 		const body = await req.json().catch(() => null);
@@ -13,142 +28,82 @@ export async function POST(req: NextRequest) {
 		}
 
 		const user = await getCurrentUser();
-		const {
-			action,
-			mode = "focus",
-			isRunning = false,
-			plannedSeconds = 1500,
-			remainingSeconds = 1500,
-			endsAt = null,
-			cycle = 1,
-			totalCycles = 4,
-			hasAnchor = false,
-			deflectionsCount = 0,
-			ephemeralGuestId = "",
-		} = body;
 
-		const sanitizedGuestCode =
-			!user && typeof ephemeralGuestId === "string" && ephemeralGuestId.trim()
-				? `#GUEST-${ephemeralGuestId.replace(/[^a-zA-Z0-9]/g, "").slice(-6).toUpperCase()}`
-				: null;
-
-		if (!user && !sanitizedGuestCode) {
-			return NextResponse.json({ ok: true, synced: false });
+		const limitKey = user ? `timer:${user.id}` : `timer:ip:${getClientIp(req.headers)}`;
+		const limit = await rateLimit(limitKey, 60, 60 * 1000);
+		if (!limit.ok) {
+			return NextResponse.json(
+				{ error: "Too many timer updates." },
+				{ status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } }
+			);
 		}
 
-		const whereFilter = user
-			? {
-					userId: user.id,
-					status: { in: ["RUNNING", "PAUSED"] as any },
-			  }
-			: {
-					userId: null,
-					sessionCode: sanitizedGuestCode!,
-					status: { in: ["RUNNING", "PAUSED"] as any },
-			  };
+		void sweepStaleLiveTimers();
 
-		// If the timer was reset, skipped, completed, or hasn't started ticking yet, delete the ephemeral live row
-		if (
-			action === "stop" ||
-			(!isRunning && remainingSeconds >= plannedSeconds && action !== "pause")
-		) {
-			await prisma.focusSession.deleteMany({
-				where: whereFilter,
-			});
-			return NextResponse.json({ ok: true, synced: true, active: false });
+		let guestId: string | null = null;
+		let issuedGuestToken: string | undefined;
+		if (!user) {
+			guestId = verifyGuestToken(body.guestToken);
+			if (!guestId) {
+				const issued = issueGuestToken();
+				guestId = issued.id;
+				issuedGuestToken = issued.token;
+			}
 		}
 
-		const prismaMode =
-			mode === "shortBreak"
-				? "SHORT_BREAK"
-				: mode === "longBreak"
-				? "LONG_BREAK"
-				: "FOCUS";
+		const where = user ? { userId: user.id } : { guestCode: `#GUEST-${guestId}` };
 
-		const prismaStatus = isRunning ? "RUNNING" : "PAUSED";
-		const plannedMins = Math.max(1, Math.round(plannedSeconds / 60));
-		const protocolLabel =
-			prismaMode === "SHORT_BREAK"
-				? `Short Break (${plannedMins}m)`
-				: prismaMode === "LONG_BREAK"
-				? `Long Break (${plannedMins}m)`
-				: `Deep Focus (${plannedMins}m)`;
+		const action = body.action;
+		const isRunning = body.isRunning === true;
+		const plannedSeconds = clampInt(body.plannedSeconds, 1, 24 * 3600, 1500);
+		const remainingSeconds = clampInt(body.remainingSeconds, 0, plannedSeconds, plannedSeconds);
 
-		const clampedRemaining = Math.max(
-			0,
-			Math.min(plannedSeconds, Math.round(remainingSeconds))
-		);
-		const actualElapsed = Math.max(
-			0,
-			Math.round(plannedSeconds - clampedRemaining)
-		);
-		const endsAtDate =
-			isRunning && typeof endsAt === "number" && endsAt > 0
-				? new Date(endsAt)
-				: isRunning
-				? new Date(Date.now() + clampedRemaining * 1000)
-				: null;
+		// Reset, skipped, completed, or not started yet: no live row
+		if (action === "stop" || (!isRunning && remainingSeconds >= plannedSeconds && action !== "pause")) {
+			await prisma.liveTimerSession.deleteMany({ where });
+			return NextResponse.json({ ok: true, synced: true, active: false, guestToken: issuedGuestToken });
+		}
 
-		const existingActive = await prisma.focusSession.findMany({
-			where: whereFilter,
-			orderBy: { updatedAt: "desc" },
+		const mode =
+			body.mode === "shortBreak" ? "SHORT_BREAK" : body.mode === "longBreak" ? "LONG_BREAK" : "FOCUS";
+		const elapsed = plannedSeconds - remainingSeconds;
+		const now = Date.now();
+
+		// Ignore client end times that disagree wildly with the remaining time
+		const clientEndsAt = typeof body.endsAt === "number" ? body.endsAt : null;
+		const expectedEndsAt = now + remainingSeconds * 1000;
+		const endsAt = isRunning
+			? new Date(
+					clientEndsAt !== null && Math.abs(clientEndsAt - expectedEndsAt) < 5 * 60 * 1000
+						? clientEndsAt
+						: expectedEndsAt
+				)
+			: null;
+
+		const data = {
+			mode: mode as "FOCUS" | "SHORT_BREAK" | "LONG_BREAK",
+			status: (isRunning ? "RUNNING" : "PAUSED") as "RUNNING" | "PAUSED",
+			plannedDuration: plannedSeconds,
+			remainingDuration: remainingSeconds,
+			endsAt,
+			pausedAt: isRunning ? null : new Date(now),
+			cycle: clampInt(body.cycle, 1, 100, 1),
+			totalCycles: clampInt(body.totalCycles, 1, 100, 4),
+			hasAnchor: body.hasAnchor === true,
+			deflectionsCount: clampInt(body.deflectionsCount, 0, 10_000, 0),
+		};
+
+		await prisma.liveTimerSession.upsert({
+			where,
+			create: {
+				...where,
+				...data,
+				startedAt: new Date(now - elapsed * 1000),
+			},
+			update: data,
 		});
 
-		if (existingActive.length > 0) {
-			const primary = existingActive[0];
-			if (existingActive.length > 1) {
-				await prisma.focusSession.deleteMany({
-					where: {
-						id: { in: existingActive.slice(1).map((s) => s.id) },
-					},
-				});
-			}
-
-			await prisma.focusSession.update({
-				where: { id: primary.id },
-				data: {
-					mode: prismaMode,
-					status: prismaStatus,
-					protocol: protocolLabel,
-					plannedDuration: Math.round(plannedSeconds),
-					actualDuration: actualElapsed,
-					remainingDuration: clampedRemaining,
-					endsAt: endsAtDate,
-					pausedAt: !isRunning ? new Date() : null,
-					cycle: Number(cycle) || 1,
-					totalCycles: Number(totalCycles) || 4,
-					notes: hasAnchor ? "__HAS_ANCHOR__" : null,
-					deflectionsCount: Math.max(
-						primary.deflectionsCount || 0,
-						Number(deflectionsCount) || 0
-					),
-				},
-			});
-		} else {
-			await prisma.focusSession.create({
-				data: {
-					userId: user ? user.id : null,
-					sessionCode: user
-						? `#LIVE-${user.id.slice(-4).toUpperCase()}`
-						: sanitizedGuestCode,
-					mode: prismaMode,
-					status: prismaStatus,
-					protocol: protocolLabel,
-					plannedDuration: Math.round(plannedSeconds),
-					actualDuration: actualElapsed,
-					remainingDuration: clampedRemaining,
-					startedAt: new Date(Date.now() - actualElapsed * 1000),
-					endsAt: endsAtDate,
-					pausedAt: !isRunning ? new Date() : null,
-					cycle: Number(cycle) || 1,
-					totalCycles: Number(totalCycles) || 4,
-					notes: hasAnchor ? "__HAS_ANCHOR__" : null,
-					deflectionsCount: Number(deflectionsCount) || 0,
-				},
-			});
-		}
-
-		return NextResponse.json({ ok: true, synced: true, active: true });
+		return NextResponse.json({ ok: true, synced: true, active: true, guestToken: issuedGuestToken });
 	} catch (error) {
 		console.error("Failed to update live timer status:", error);
 		return NextResponse.json(

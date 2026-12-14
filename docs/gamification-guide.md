@@ -76,13 +76,17 @@ Focus intervals award Flow XP based on elapsed focus time and full-session compl
 | Trigger | XP Awarded | Description |
 | :--- | :--- | :--- |
 | **Focused Time** | $+10\text{ XP}$ per minute | Granted for every elapsed minute of focused work ($\ge 60\text{s}$), including sessions ended early. |
-| **Target Reached** | $+50\text{ XP}$ bonus | Awarded strictly when completing a full planned session without early cancellation. |
+| **Target Reached** | $+50\text{ XP}$ bonus | Awarded when completing a full planned session of at least 10 minutes without early cancellation. |
 | **Serene Silence** | $+35\text{ XP}$ bonus | Granted when a full session completes with zero deflected distraction attempts. |
-| **Zen Shield Pulses** | $+15\text{ XP}$ per deflection | Awarded on completed sessions for each impulsive tab attempt blocked by the browser extension. |
+| **Zen Shield Pulses** | $+15\text{ XP}$ per deflection | Awarded on completed sessions for each impulsive tab attempt blocked by the browser extension, up to 20 deflections per session. |
 | **Habit Momentum** | $+5\text{ to } 50\text{ XP}$ bonus | Scaled reward on completed sessions for active daily streak cadences ($\ge 3$ consecutive days). |
-| **Milestone Unlocks** | $+50\text{ to } 1,200\text{ XP}$ | One-time bonuses evaluated and unlocked strictly upon completing a full focus session. |
+| **Milestone Unlocks** | $+50\text{ to } 1,200\text{ XP}$ | One-time bonuses evaluated and unlocked upon completing a full focus session of at least 10 minutes. |
 
 > **Partial (Ended-Early) Sessions:** If a user resets or skips a focus session after at least 60 seconds, they receive **only** the base $+10\text{ XP/min}$ for the time spent focusing. All completion/shield/streak bonuses, milestone unlocks, rest token accruals, and the post-session celebration modal are strictly gated behind full session completion (`statusSuccess === true`).
+
+> **Qualifying sessions:** completion bonuses, milestone unlocks and the completed-session counts behind milestones ("10 sessions", "3 in a day") only count completed focus sessions of **at least 10 minutes**, so stacks of one-minute sessions can't farm them. Shorter sessions still earn the per-minute XP. At most **20 deflections per session** earn shield XP or count toward shield milestones.
+
+> **One rulebook, server-authoritative:** all of these rules live in `lib/gamification/xp-rules.ts`, used by both the browser (`processSessionRewards`, for the instant celebration) and the server. For signed-in users the device's figures are a preview: on every sync, `recomputeUserProgress` in `lib/gamification/server-progress.ts` replays the stored sessions in order and decides XP, level, streaks, shield totals **and which achievements are unlocked**, removing any the history doesn't support. The device then adopts the server's values. Edited local storage can't raise cloud XP, achievements or leaderboard rank. Hours and days (streaks, Dawn Chorus, Mindful Weekend) use the user's synced time zone. The server also rejects pushed focus sessions that overlap each other or end in the future.
 
 ### 3.2 Level Curve & Flow Titles
 
@@ -249,7 +253,7 @@ model UserAchievement {
   - `dnd-session-reward`: Fired when a focus sprint finishes to open the serene celebration dialog.
 - **Bi-Directional Cloud Sync (`/api/sync`)**:
   - **Payload Structure**: Transmitted under the `gamification` field in `SyncPayload` (`lib/sync/sync-types.ts`).
-  - **Reconciliation Engine**: Merged via `mergeLocalWithCloud` in `lib/sync/sync-service.ts` and upserted in `/api/sync` (both GET and POST), `/api/auth/login`, and `/api/auth/register`. If a user focuses offline or across multiple machines, the system applies maximum-progress resolution (`max(local.totalXp, cloud.totalXp)`, `max(local.level, cloud.level)`), takes the union of all unlocked achievement badges, and preserves the highest count of Rest Day tokens and shielded deflections.
+  - **Reconciliation Engine**: Pushed through `POST /api/sync` (validated in `lib/sync/server-sync.ts`) and applied on the device by `applyStateToDevice` in `lib/sync/sync-service.ts`. Sessions finished offline or on other machines are uploaded first, then the server recomputes XP, level and streaks from the combined history and the device takes those values (no `max()` merge, so XP lost on a staked session stays lost). Achievements and shielded-deflection totals are taken from the server, which derives them from the session history; Rest Day tokens come from the server too.
 
 ---
 
@@ -259,8 +263,8 @@ model UserAchievement {
    - **Head-to-Head VS Matchup**: Toggle between **Rival** (racing the community member directly above you on `/api/leaderboard` or a friend via an **Invite** deep-link `/?rivalId=...&raceName=...&raceMins=...`) and **My Best** (racing your own highest-minute focus day).
    - **Deep-Link Modal** (`components/gamification/invite-banner.tsx` + `lib/gamification/invite-utils.ts`): When a recipient opens a race link, query params are persisted to `sessionStorage` and a centered **Friend Focus Race** modal appears immediately with **Start Focus & Race** (switches to focus mode and starts the timer) and **View Race** (scrolls to `#accountability-ghost`).
 2. **Focus Challenge** (`components/gamification/loss-aversion-vault.tsx`):
-   - **XP Betting**: Lock in `25 XP`, `50 XP`, or `100 XP` before starting a focus session (`setSessionStake`). Completing the session doubles the bet; quitting early deducts it (`resolveSessionStake`).
+   - **XP Betting**: Lock in `25 XP`, `50 XP`, or `100 XP` before starting a focus session (`setSessionStake`, capped at 500 XP). The stake is recorded on the session (`stakeXp`): completing it adds the stake, quitting early deducts it (`resolveSessionStake`), never taking total XP below 0. The server applies the same rule when recomputing, so a loss can't be undone by restoring local data.
    - **Friend Challenges (`/api/challenges`)**: Signed-in users can click **Challenge Friend** to create a persisted challenge link (`/?challenge=...&from=...&challengeId=...`), using their locked bet or defaulting to **`50 XP`** (`status: "pending"`, shown as `50 XP: Waiting`); logged-out users are prompted to sign in first.
-   - **Recipient Modal & Resolution**: When a recipient opens the link, a centered **Focus Challenge** modal appears (`components/gamification/invite-banner.tsx`). Clicking **Accept & Start Focus** locks the stake (even with `0 XP` via challenge credit), updates the challenge to `"accepted"` (`In Progress`), and starts a focus session. Completing the session or quitting early triggers `resolveSessionStake` to update the challenge to `"won"` (`Completed`) or `"lost"` (`Quit Early`) on the sender's **Sent Challenges** feed.
+   - **Recipient Modal & Resolution**: When a recipient opens the link, a centered **Focus Challenge** modal appears (`components/gamification/invite-banner.tsx`). Clicking **Accept & Start Focus** locks the stake (even with `0 XP` via challenge credit), updates the challenge to `"accepted"` (`In Progress`), and starts a focus session. Completing the session or quitting early triggers `resolveSessionStake`, which uploads the session; the server then marks the challenge `"won"` (`Completed`) or `"lost"` (`Quit Early`) from that stored session, and the sender sees it on their **Sent Challenges** feed. Challenges live in the `challenges` table.
 3. **Daily Habit Chain (Streak DNA)** (`components/gamification/streak-dna-widget.tsx`):
    - Visualizes streak continuity as a generative SVG helix on `/statistics` that degrades/fractures when a streak is broken and regenerates on the next completed session.

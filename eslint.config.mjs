@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Generated Prisma client
+    "lib/generated/**",
+    // Browser extension: plain MV3 scripts, not part of the Next.js app
+    "extension/**",
   ]),
 ]);
 

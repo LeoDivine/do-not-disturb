@@ -8,7 +8,7 @@ import { useCloseOnEscape } from "../../lib/overlays/use-close-on-escape";
 import {
   getStoredGamification,
   GAMIFICATION_UPDATED_EVENT,
-  useCompassionateRestToken,
+  consumeCompassionateRestToken,
 } from "../../lib/gamification/gamification-store";
 import { UserGamificationState } from "../../lib/gamification/types";
 import {
@@ -85,7 +85,7 @@ export default function NavbarLevelPill() {
   if (!state) return null;
 
   const handleUseRestToken = () => {
-    const success = useCompassionateRestToken();
+    const success = consumeCompassionateRestToken();
     if (success) {
       setState(getStoredGamification());
     }

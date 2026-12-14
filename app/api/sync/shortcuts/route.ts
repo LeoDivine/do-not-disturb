@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "../../../../lib/prisma";
 import { getCurrentUser } from "../../../../lib/auth";
+import { sanitizeShortcuts } from "../../../../lib/sync/server-sync";
 
 export async function POST(req: NextRequest) {
   try {
@@ -12,15 +13,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
-    const { actionType, keys } = body as { actionType: string; keys: string[] };
-
-    if (!actionType || !Array.isArray(keys)) {
+    const body = await req.json().catch(() => null);
+    // Rejects reserved "__" action types, which hold server-managed records
+    const [shortcut] = sanitizeShortcuts(body ? [body] : []);
+    if (!shortcut) {
       return NextResponse.json(
-        { error: "actionType and keys array are required." },
+        { error: "A valid actionType and keys array are required." },
         { status: 400 }
       );
     }
+    const { actionType, keys } = shortcut;
 
     const updated = await prisma.userShortcut.upsert({
       where: {
