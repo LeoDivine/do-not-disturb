@@ -34,12 +34,25 @@ SUPERADMIN_EMAIL="admin@example.com"
 # Optional comma-separated list of additional superadmin emails
 SUPERADMIN_EMAILS="admin@example.com"
 
+# Transactional email (verification links) via Resend.
+# EMAIL_FROM must use a domain verified in your Resend account.
+# Without RESEND_API_KEY in development, emails are printed to the server console.
+RESEND_API_KEY="re_..."
+EMAIL_FROM="Do Not Disturb <hello@donotdistrb.com>"
+
+# Shared rate-limit counters (recommended in production; optional locally).
+# Without these, each server instance counts in its own memory.
+# Vercel's KV_REST_API_URL / KV_REST_API_TOKEN are also accepted.
+UPSTASH_REDIS_REST_URL="https://<your-db>.upstash.io"
+UPSTASH_REDIS_REST_TOKEN="..."
+
 # Spotify Integration (Optional for local development; enables library sync & playback controls)
 SPOTIFY_CLIENT_ID="your_spotify_client_id"
 SPOTIFY_CLIENT_SECRET="your_spotify_client_secret"
 SPOTIFY_REDIRECT_URI="http://127.0.0.1:3000/callback"
 ```
 
+> **Email links:** verification links are built from `NEXT_PUBLIC_APP_URL` (or `AUTH_URL`), never from the request's Host header. In production one of them must be set or no email is sent.
 > **Note:** If using a managed database provider requiring SSL, append `?sslmode=require` to `DATABASE_URL`.
 > **Spotify Redirect URI Tip:** Use `http://127.0.0.1:3000/callback` for local development. Spotify Developer Dashboard requires exact URI matches and treats `127.0.0.1` and `localhost` as distinct origins.
 
@@ -69,7 +82,9 @@ This project utilizes Prisma ORM 7 with the `@prisma/adapter-pg` driver adapter:
    ```bash
    pnpm prisma:migrate
    ```
-   *Creates the required tables, relations, and indexes in your PostgreSQL database.*
+   *Creates the required tables, relations, and indexes in your PostgreSQL database. Migrations live in `prisma/migrations/`: `0_init` is the baseline schema and later folders are applied in order.*
+
+   > Don't use `prisma db push` against shared databases: it bypasses the migration history and the data steps inside migrations.
 
 3. **(Optional) Seed Initial Data**:
    ```bash
@@ -174,6 +189,7 @@ do-not-disturb/
 | `start` | `pnpm start` | Runs the compiled production server. |
 | `lint` | `pnpm lint` | Executes ESLint code quality checks. |
 | `prisma:generate` | `pnpm prisma:generate` | Generates type-safe Prisma Client. |
+| `test` | `pnpm test` | Runs the Vitest unit tests in `tests/` (XP rules, progress replay, session checks, guest tokens, rate limiting). |
 | `prisma:migrate` | `pnpm prisma:migrate` | Applies migrations in development. |
 | `prisma:deploy` | `pnpm prisma:deploy` | Executes migrations in CI/CD or production. |
 | `prisma:studio` | `pnpm prisma:studio` | Opens visual database inspector. |
@@ -184,17 +200,11 @@ do-not-disturb/
 
 To regenerate `public/do-not-disturb-extension.zip` for user downloads:
 
-**Windows (PowerShell):**
-```powershell
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-if (Test-Path .\public\do-not-disturb-extension.zip) { Remove-Item -Force .\public\do-not-disturb-extension.zip }
-[System.IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path .\extension), (Resolve-Path .\public).Path + "\do-not-disturb-extension.zip")
+```bash
+pnpm package:extension
 ```
 
-**macOS / Linux:**
-```bash
-cd extension && zip -r ../public/do-not-disturb-extension.zip . && cd ..
-```
+This runs `scripts/package-extension.mjs`, a dependency-free Node script that works on every OS (including project paths containing `[` `]`). Bump `version` in `extension/manifest.json` before packaging a release.
 
 ---
 
@@ -208,6 +218,21 @@ Run migrations against production:
 pnpm prisma:deploy
 ```
 
+#### One-time baseline for a database created with `db push`
+The production database predates `prisma/migrations/` and has no migration history. Its tables already match `0_init`, so mark that migration as applied instead of running it, then deploy the rest:
+
+```bash
+# 1. Back up first (or create a Neon branch to test on)
+# 2. Check status: it should list all three migrations as not yet applied
+npx prisma migrate status
+# 3. Record the baseline as applied without executing it
+npx prisma migrate resolve --applied 0_init
+# 4. Apply the remaining migrations
+npx prisma migrate deploy
+```
+
+`20261213000000_password_reset` only adds the `password_reset_tokens` table. `20261212000000_platform_hardening` contains data steps as well as schema changes: it moves preferences and challenges out of `user_shortcuts`, de-duplicates blocked sites, deletes in-progress live timer rows from `focus_sessions`, and marks Google-only accounts as email-verified. Test it on a Neon branch before running it on the main branch.
+
 ### 8.2 Web Application Deployment (Vercel)
 1. Push your code to GitHub / GitLab.
 2. Import the repository into [Vercel](https://vercel.com).
@@ -215,7 +240,9 @@ pnpm prisma:deploy
    - `DATABASE_URL`: Production PostgreSQL connection string.
    - `AUTH_SECRET`: Strong 64-character random string.
    - `NEXT_PUBLIC_APP_URL`: Production canonical domain (`https://www.donotdistrb.com`).
-   - `SUPERADMIN_EMAIL` (and optional `SUPERADMIN_EMAILS`): Authorized email address(es) for `/admin` access.
+   - `SUPERADMIN_EMAIL` (and optional `SUPERADMIN_EMAILS`): Authorized email address(es) for `/admin` access. The account must also have a verified email.
+   - `RESEND_API_KEY` and `EMAIL_FROM`: required for verification and password-reset emails.
+   - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` (or a Vercel KV / Upstash integration): shared rate-limit counters across serverless instances.
 4. Set build command: `pnpm prisma:generate && next build`.
 5. Deploy.
 

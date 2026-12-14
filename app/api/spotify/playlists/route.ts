@@ -325,6 +325,9 @@ function normalizePlaylistItem(
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const playlistId = searchParams.get("playlistId");
+  if (playlistId && !/^[A-Za-z0-9_]{1,64}$/.test(playlistId)) {
+    return NextResponse.json({ error: "Invalid playlist id" }, { status: 400 });
+  }
 
   const { session: initialSession } = await getValidSpotifySession();
   let session = initialSession;

@@ -1,6 +1,8 @@
 import { prisma } from "../prisma";
 import { isSuperAdminEmail } from "../auth";
 import { getLevelTitle } from "../gamification/gamification-store";
+import { effectiveStreak } from "../gamification/server-progress";
+import { sessionXpBreakdown, stakeDelta } from "../gamification/xp-rules";
 import {
   LeaderboardEntry,
   LeaderboardMetric,
@@ -42,6 +44,12 @@ function getStartOfTimeframe(timeframe: LeaderboardTimeframe): Date | null {
   return null;
 }
 
+function clampStat(value: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 export async function getLeaderboardData({
   metric = "xp",
   timeframe = "all_time",
@@ -54,149 +62,159 @@ export async function getLeaderboardData({
 
   const startDate = getStartOfTimeframe(timeframe);
 
-  // 1. Query actual database users — NO dummy data
+  // 1. Query actual database users — NO dummy data.
+  //    Users are fetched in the order of the chosen metric so the cap keeps
+  //    the real leaders. Weekly/monthly boards are ranked from sessions inside
+  //    the window, which this all-time ordering only approximates past the cap.
+  const userSelect = {
+    id: true,
+    name: true,
+    email: true,
+    avatarUrl: true,
+    gamification: {
+      select: {
+        level: true,
+        totalXp: true,
+        totalShieldsRepelled: true,
+      },
+    },
+    streak: {
+      select: {
+        currentStreak: true,
+        totalFocusHours: true,
+        lastActiveDate: true,
+      },
+    },
+    sessions: {
+      where: {
+        mode: "FOCUS" as const,
+        status: { in: ["COMPLETED" as const, "STOPPED" as const] },
+        ...(startDate ? { startedAt: { gte: startDate } } : {}),
+      },
+      select: {
+        status: true,
+        actualDuration: true,
+        deflectionsCount: true,
+        stakeXp: true,
+      },
+    },
+  };
+
+  const orderBy =
+    metric === "streak"
+      ? { streak: { currentStreak: "desc" as const } }
+      : metric === "hours"
+        ? { streak: { totalFocusHours: "desc" as const } }
+        : { gamification: { totalXp: "desc" as const } };
+
+  type DbLeaderboardUser = Awaited<
+    ReturnType<typeof prisma.user.findMany<{ select: typeof userSelect }>>
+  >[number];
+
+  const addUser = (u: DbLeaderboardUser) => {
+    if (isSuperAdminEmail(u.email)) {
+      skippedSuperAdminIds.add(u.id);
+      return;
+    }
+
+    const completedSessions = u.sessions.filter((s) => s.status === "COMPLETED");
+    const sessionSeconds = completedSessions.reduce(
+      (acc, s) => acc + (s.actualDuration || 0),
+      0
+    );
+    const sessionHours = Math.round((sessionSeconds / 3600) * 10) / 10;
+
+    let focusHours = sessionHours;
+    if (timeframe === "all_time" && u.streak?.totalFocusHours) {
+      focusHours = Math.max(
+        sessionHours,
+        Math.round(u.streak.totalFocusHours * 10) / 10
+      );
+    }
+
+    // Weekly/monthly XP uses the same per-session rules as the app
+    const totalXp =
+      timeframe === "all_time"
+        ? u.gamification?.totalXp ?? 0
+        : Math.max(
+            0,
+            u.sessions.reduce((acc, s) => {
+              const completed = s.status === "COMPLETED";
+              const { total } = sessionXpBreakdown({
+                actualSeconds: s.actualDuration,
+                completed,
+                deflections: s.deflectionsCount,
+              });
+              return acc + total + stakeDelta(s.stakeXp, completed);
+            }, 0)
+          );
+
+    const level = u.gamification?.level ?? 1;
+
+    allUsersMap.set(u.id, {
+      id: u.id,
+      // Emails are never exposed publicly; fall back to a generic name
+      name: u.name?.trim() || "Focus User",
+      avatarUrl: u.avatarUrl,
+      level,
+      levelTitle: getLevelTitle(level),
+      totalXp,
+      focusHours,
+      // A stored streak goes stale if the user stops syncing; expire it here
+      streak: effectiveStreak(u.streak?.currentStreak ?? 0, u.streak?.lastActiveDate),
+      shieldsRepelled: u.gamification?.totalShieldsRepelled ?? 0,
+    });
+  };
+
   try {
     const dbUsers = await prisma.user.findMany({
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        avatarUrl: true,
-        gamification: {
-          select: {
-            level: true,
-            totalXp: true,
-            totalShieldsRepelled: true,
-          },
-        },
-        streak: {
-          select: {
-            currentStreak: true,
-            totalFocusHours: true,
-          },
-        },
-        sessions: {
-          where: {
-            status: "COMPLETED",
-            ...(startDate ? { startedAt: { gte: startDate } } : {}),
-          },
-          select: {
-            actualDuration: true,
-            startedAt: true,
-          },
-        },
-      },
+      select: userSelect,
+      orderBy,
       take: 200,
     });
+    dbUsers.forEach(addUser);
 
-    for (const u of dbUsers) {
-      if (isSuperAdminEmail(u.email)) {
-        skippedSuperAdminIds.add(u.id);
-        continue;
-      }
-
-      const sessionSeconds = u.sessions.reduce(
-        (acc, s) => acc + (s.actualDuration || 0),
-        0
-      );
-      const sessionHours = Math.round((sessionSeconds / 3600) * 10) / 10;
-
-      let focusHours = sessionHours;
-      if (timeframe === "all_time" && u.streak?.totalFocusHours) {
-        focusHours = Math.max(
-          sessionHours,
-          Math.round(u.streak.totalFocusHours * 10) / 10
-        );
-      }
-
-      let totalXp = u.gamification?.totalXp ?? 0;
-      if (timeframe !== "all_time") {
-        // Compute timeframe-specific XP from actual completed sessions:
-        // ~2 XP per focused minute + 25 XP completion bonus
-        const sessionXp = u.sessions.reduce((acc, s) => {
-          const minutes = Math.floor((s.actualDuration || 0) / 60);
-          return acc + minutes * 2 + 25;
-        }, 0);
-        totalXp = sessionXp;
-      }
-
-      const level = u.gamification?.level ?? 1;
-      const streak = u.streak?.currentStreak ?? 0;
-      const shields = u.gamification?.totalShieldsRepelled ?? 0;
-
-      const displayName =
-        u.name || (u.email ? u.email.split("@")[0] : "Focus User");
-
-      allUsersMap.set(u.id, {
-        id: u.id,
-        name: displayName,
-        email: u.email,
-        avatarUrl: u.avatarUrl,
-        level,
-        levelTitle: getLevelTitle(level),
-        totalXp,
-        focusHours,
-        streak,
-        shieldsRepelled: shields,
+    // Always include the signed-in user and invited rival, even outside the cap
+    const missingIds = [currentUserId, rivalId].filter(
+      (id): id is string => Boolean(id) && !allUsersMap.has(id as string) && !skippedSuperAdminIds.has(id as string)
+    );
+    if (missingIds.length > 0) {
+      const extra = await prisma.user.findMany({
+        where: { id: { in: missingIds } },
+        select: userSelect,
       });
+      extra.forEach(addUser);
     }
   } catch (err) {
     console.error("Database query failed while generating leaderboard:", err);
   }
 
-  // 2. Identify and resolve current user
+  // 2. Identify and resolve current user.
+  //    Signed-in users are ranked only on stored data; client-supplied stats
+  //    are used solely to show a guest where they would place.
   let resolvedCurrentUserId: string | null = null;
   const isCurrentUserSuperAdmin = Boolean(
     currentUserId && skippedSuperAdminIds.has(currentUserId)
   );
 
   if (currentUserId && !isCurrentUserSuperAdmin) {
-    resolvedCurrentUserId = currentUserId;
     if (allUsersMap.has(currentUserId)) {
-      const existing = allUsersMap.get(currentUserId)!;
-      if (guestStats) {
-        // Merge client-side active session updates if available
-        if (timeframe === "all_time") {
-          existing.totalXp = Math.max(existing.totalXp, guestStats.totalXp ?? 0);
-          existing.focusHours = Math.max(existing.focusHours, guestStats.focusHours ?? 0);
-        }
-        existing.level = Math.max(existing.level, guestStats.level ?? 1);
-        existing.levelTitle = getLevelTitle(existing.level);
-        existing.streak = Math.max(existing.streak, guestStats.streak ?? 0);
-        existing.shieldsRepelled = Math.max(existing.shieldsRepelled, guestStats.shieldsRepelled ?? 0);
-      }
-      allUsersMap.set(currentUserId, existing);
-    } else {
-      // Newly created/authenticated user without DB gamification record yet
-      const level = guestStats?.level ?? 1;
-      allUsersMap.set(currentUserId, {
-        id: currentUserId,
-        name: guestStats?.name || "You",
-        email: null,
-        avatarUrl: null,
-        level,
-        levelTitle: getLevelTitle(level),
-        totalXp: guestStats?.totalXp ?? 0,
-        focusHours: guestStats?.focusHours ?? 0,
-        streak: guestStats?.streak ?? 0,
-        shieldsRepelled: guestStats?.shieldsRepelled ?? 0,
-      });
+      resolvedCurrentUserId = currentUserId;
     }
   } else if (!currentUserId && guestStats) {
     // Unauthenticated guest user: place their local progress in the ranking
     resolvedCurrentUserId = "guest-local-user";
-    const level = guestStats.level ?? 1;
+    const level = clampStat(guestStats.level, 1, 1000, 1);
     allUsersMap.set(resolvedCurrentUserId, {
       id: resolvedCurrentUserId,
-      name: guestStats.name || "You (Local)",
-      email: null,
+      name: (guestStats.name || "You (Local)").slice(0, 60),
       avatarUrl: null,
       level,
       levelTitle: getLevelTitle(level),
-      totalXp: guestStats.totalXp ?? 0,
-      focusHours: guestStats.focusHours ?? 0,
-      streak: guestStats.streak ?? 0,
-      shieldsRepelled: guestStats.shieldsRepelled ?? 0,
+      totalXp: clampStat(guestStats.totalXp, 0, 50_000_000, 0),
+      focusHours: clampStat(guestStats.focusHours, 0, 100_000, 0),
+      streak: clampStat(guestStats.streak, 0, 3650, 0),
+      shieldsRepelled: clampStat(guestStats.shieldsRepelled, 0, 10_000_000, 0),
     });
   }
 

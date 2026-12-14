@@ -412,18 +412,14 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
       const currentCycle = cycleRef.current || 1;
       const currentTotalCycles = totalCyclesRef.current || 4;
 
-      // Ephemeral browser-scoped token for anonymous local-only timer count (never persisted in cookies)
-      let ephemeralGuestId = "";
+      // Guests get a server-signed, tab-scoped token for the anonymous
+      // live-timer count. Kept in sessionStorage only, so it is discarded when
+      // the tab closes and can't link a guest's visits together.
+      let guestToken = "";
       try {
-        ephemeralGuestId =
-          localStorage.getItem("dnd_ephemeral_pulse_id") ||
-          sessionStorage.getItem("dnd_ephemeral_pulse_id") ||
-          "";
-        if (!ephemeralGuestId) {
-          ephemeralGuestId = `anon_${Math.random().toString(36).slice(2, 10)}`;
-          localStorage.setItem("dnd_ephemeral_pulse_id", ephemeralGuestId);
-          sessionStorage.setItem("dnd_ephemeral_pulse_id", ephemeralGuestId);
-        }
+        localStorage.removeItem("dnd_ephemeral_pulse_id"); // left by older versions
+        sessionStorage.removeItem("dnd_ephemeral_pulse_id");
+        guestToken = sessionStorage.getItem("dnd_live_guest_token") || "";
       } catch {}
 
       fetch("/api/timer/status", {
@@ -439,9 +435,18 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
           cycle: currentCycle,
           totalCycles: currentTotalCycles,
           hasAnchor,
-          ephemeralGuestId,
+          guestToken: guestToken || undefined,
         }),
-      }).catch(() => {});
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && typeof data.guestToken === "string") {
+            try {
+              sessionStorage.setItem("dnd_live_guest_token", data.guestToken);
+            } catch {}
+          }
+        })
+        .catch(() => {});
     },
     []
   );
@@ -685,7 +690,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
         // Session ended while the tab was hidden, suspended, or closed: record it so it's not lost!
         if (targetMode === "focus") {
           try {
-            recordCompletedSession({
+            const record = recordCompletedSession({
               mode: "focus",
               plannedSeconds: saved.totalSeconds || fallbackDuration,
               actualSeconds: saved.totalSeconds || fallbackDuration,
@@ -694,6 +699,8 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
               cycle: saved.cycle || 1,
               totalCycles: totalCyclesRef.current || 4,
             });
+            // The session finished at full length, so its stake is won
+            resolveSessionStake(true, record);
           } catch (e) {
             console.error("Failed to record background completed session", e);
           }
@@ -867,7 +874,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
         // Save real session history record for completed focus sprints
         if (mode === "focus") {
           try {
-            recordCompletedSession({
+            const record = recordCompletedSession({
               mode: "focus",
               plannedSeconds: totalSeconds,
               actualSeconds: totalSeconds,
@@ -876,7 +883,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
               cycle: cycleRef.current,
               totalCycles: totalCyclesRef.current,
             });
-            resolveSessionStake(true);
+            resolveSessionStake(true, record);
           } catch (e) {
             console.error("Failed to record completed session", e);
           }
@@ -1091,7 +1098,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     const elapsed = totalSeconds - secondsLeftRef.current;
     if (mode === "focus" && elapsed >= 60 && (isRunning || sessionIdRef.current)) {
       try {
-        recordCompletedSession({
+        const record = recordCompletedSession({
           mode: "focus",
           plannedSeconds: totalSeconds,
           actualSeconds: elapsed,
@@ -1101,7 +1108,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
           cycle: currentCycle,
           totalCycles: totalCyclesRef.current,
         });
-        resolveSessionStake(false);
+        resolveSessionStake(false, record);
       } catch {}
     }
 
@@ -1138,7 +1145,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
     const elapsed = totalSeconds - secondsLeftRef.current;
     if (mode === "focus" && elapsed >= 60 && (isRunning || sessionIdRef.current)) {
       try {
-        recordCompletedSession({
+        const record = recordCompletedSession({
           mode: "focus",
           plannedSeconds: totalSeconds,
           actualSeconds: elapsed,
@@ -1148,7 +1155,7 @@ export function TimerProvider({ children }: { children: React.ReactNode }) {
           cycle: currentCycle,
           totalCycles: totalCyclesRef.current,
         });
-        resolveSessionStake(false);
+        resolveSessionStake(false, record);
       } catch {}
     }
 

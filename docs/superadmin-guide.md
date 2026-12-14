@@ -30,6 +30,7 @@ SUPERADMIN_EMAILS="owner@example.com,ops@example.com"
 
 ### 2.2 Server-Side Verification
 - [`isSuperAdminEmail(email)`](../lib/auth.ts) normalizes and matches the authenticated user's email against `SUPERADMIN_EMAIL` and `SUPERADMIN_EMAILS`.
+- The account's email must also be **verified** (confirmation link or Google sign-in); `getSuperAdminUser()` rejects unverified accounts even if the address is on the allowlist.
 - [`getSuperAdminUser()`](../lib/auth.ts) resolves the current session via [`getCurrentUser()`](../lib/auth.ts) and verifies superadmin membership.
 - Both [`app/admin/page.tsx`](../app/admin/page.tsx) (within a `<Suspense>` boundary for `nextConfig.cacheComponents` compatibility) and all `/api/admin/*` route handlers enforce [`getSuperAdminUser()`](../lib/auth.ts).
 
@@ -59,8 +60,8 @@ sequenceDiagram
 ```
 
 ### 3.1 Ephemeral Local Guest Pulse
-- When an unauthenticated visitor runs a timer, [`TimerContext`](../context/timer-context.tsx) generates a random tab-scoped token in `sessionStorage` (`dnd_ephemeral_pulse_id`, e.g., `anon_8f3k9a1b`).
-- [`POST /api/timer/status`](../app/api/timer/status/route.ts) records an ephemeral `FocusSession` row with `userId: null` and `sessionCode: "#GUEST-3K9A1B"`.
+- When an unauthenticated visitor runs a timer, [`TimerContext`](../context/timer-context.tsx) keeps a server-signed, tab-scoped token in `sessionStorage` (`dnd_live_guest_token`). The server issues it on the guest's first timer update; forged or guessed tokens are replaced with new ones, so one guest can't overwrite another's row.
+- [`POST /api/timer/status`](../app/api/timer/status/route.ts) upserts a `live_timer_sessions` row keyed by `guestCode: "#GUEST-3F9A1B7C2D4E"`.
 - No cookies are set, no IP addresses or browser fingerprints are logged, and the row is immediately deleted when the timer stops or expires.
 
 ### 3.2 Isolation from Completed Session History
@@ -91,10 +92,11 @@ sequenceDiagram
 3. **Cohort Retention & 14-Day Platform Pulse**:
    - DAU (24h), WAU (7d), MAU (30d), DAU/MAU stickiness ratio, signup velocity, and an interactive 14-day bar chart toggling between **Focus Hours** and **New Signups**.
 4. **Focus Protocols, Peak Rhythm & `k`-Anonymized Blocker Leaderboard**:
-   - Protocol popularity bars, platform-wide 3-hour Peak Focus Window, 24-hour session start distribution, and the privacy-safe top deflected domains table.
+   - Protocol popularity bars, platform-wide 3-hour Peak Focus Window (in UTC), 24-hour session start distribution, and the privacy-safe top deflected domains table.
 5. **Zero-PII Sensory Adoption & Storage Hygiene**:
    - **Synthesized Soundscape Split**: Aggregate usage across `Rain`, `Binaural`, `Space`, `Waves`, and `Forest`.
    - **Visualizer & Flow Preferences**: Distribution of `Classic Arc Timer`, `Blooming Zen Garden`, and `Seasonal / Auto Theme`, plus `autoStartBreaks`, `autoStartFocus`, and focus anchor adoption rates.
    - **Cloud Sync Footprint**: Database table row counts (`FocusSession`, `BlockedWebsite`, `DeflectionEvent`), orphaned row counter, and one-click pruning.
 6. **User Directory & Account Deletion**:
-   - Searchable, filterable, and sortable roster of Cloud Sync accounts with a confirmation modal to permanently delete non-superadmin user accounts (`DELETE /api/admin/users/[id]`). Superadmin accounts are marked `Protected` and cannot be self-deleted.
+   - Searchable, filterable, and sortable roster of Cloud Sync accounts. The 500 most recently updated accounts are loaded; typing in the search box queries the server by name or email to find the rest. Platform totals are computed with SQL aggregates, not from this list.
+   - Roster with a confirmation modal to permanently delete non-superadmin user accounts (`DELETE /api/admin/users/[id]`). Superadmin accounts are marked `Protected` and cannot be self-deleted.

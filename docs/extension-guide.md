@@ -34,8 +34,7 @@ The extension requests only the minimum required permissions to perform its focu
 | `storage` | Persists session configuration, active blocked domains, and deflection counts across browser sessions. |
 | `alarms` | Schedules background alarms (`chrome.alarms`) that guarantee rules are automatically lifted when a session expires, even if the web app tab is closed. |
 | `tabs` | Allows the extension to immediately scan open tabs and deflect distracting websites (e.g. playing YouTube videos) the moment a timer starts without requiring a manual refresh, and track tab-switch frequency for Mental Space scoring. |
-| `idle` | Detects user inactivity for Flow State / Current Pace classification. |
-| `notifications` | Displays desktop alerts when Mental Space reaches overload or Deep Flow auto-protection activates. |
+| `notifications` | Displays desktop alerts when Mental Space reaches overload or Deep Flow auto-protection activates (auto-protection is opt-in via `dnd_flow_protect_enabled` and lifts itself after 25 minutes). |
 | `host_permissions: ["<all_urls>"]` | Required by Chromium to allow dynamic redirection of arbitrary user-defined blocked URLs (e.g., `reddit.com`, `x.com`, `youtube.com`). |
 | `chrome_url_overrides.newtab` | Replaces the browser's default New Tab page with `newtab.html`, providing an instant, Momentum-style focus workspace synced with active sessions. |
 

@@ -21,6 +21,7 @@ import {
   getStakeVaultState,
   STAKE_VAULT_STORAGE_KEY,
   STAKE_VAULT_UPDATED_EVENT,
+  calculateLevelFromTotalXp,
 } from "../gamification/gamification-store";
 import {
   SyncPayload,
@@ -95,11 +96,17 @@ export function gatherLocalState(): SyncPayload {
     timestamp: l.timestamp,
   }));
 
+  let timeZone: string | undefined;
+  try {
+    timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  } catch {}
+
   return {
     blocklist,
     shortcuts,
     settings,
     presets,
+    timeZone,
     streak: stats
       ? {
           currentStreak: stats.currentStreak,
@@ -301,7 +308,7 @@ export function applyStateToDevice(rawPayload: Partial<SyncPayload>): void {
 
   // 1. Blocklist
   if (Array.isArray(payload.blocklist)) {
-    saveStoredBlocklist(payload.blocklist);
+    saveStoredBlocklist(payload.blocklist, { skipCloudSync: true });
   }
 
   // 2. Shortcuts
@@ -358,13 +365,12 @@ export function applyStateToDevice(rawPayload: Partial<SyncPayload>): void {
   // 6. Streak
   if (payload.streak) {
     try {
-      const existingRaw = localStorage.getItem("dnd_synced_streak");
-      const existing = existingRaw ? JSON.parse(existingRaw) : {};
+      // Server-computed streak; replaces (not merges with) any older baseline
       const mergedStreak = {
-        currentStreak: Math.max(existing.currentStreak ?? 0, payload.streak.currentStreak ?? 0),
-        longestStreak: Math.max(existing.longestStreak ?? 0, payload.streak.longestStreak ?? 0),
-        totalFocusHours: Math.max(existing.totalFocusHours ?? 0, payload.streak.totalFocusHours ?? 0),
-        lastActiveDate: payload.streak.lastActiveDate || existing.lastActiveDate || new Date().toISOString(),
+        currentStreak: payload.streak.currentStreak ?? 0,
+        longestStreak: payload.streak.longestStreak ?? 0,
+        totalFocusHours: payload.streak.totalFocusHours ?? 0,
+        lastActiveDate: payload.streak.lastActiveDate ?? null,
       };
       localStorage.setItem("dnd_synced_streak", JSON.stringify(mergedStreak));
       window.dispatchEvent(new CustomEvent("dnd-sessions-updated"));
@@ -374,22 +380,25 @@ export function applyStateToDevice(rawPayload: Partial<SyncPayload>): void {
   // 7. Gamification & XP State
   if (payload.gamification) {
     const current = getStoredGamification();
-    const targetTotalXp = Math.max(current.totalXp, payload.gamification.totalXp ?? 0);
-    const targetLevel = Math.max(current.level, payload.gamification.level ?? 1);
-    const targetTokens = Math.max(current.streakTokens, payload.gamification.streakTokens ?? 2);
-    const targetShields = Math.max(current.totalShieldsRepelled, payload.gamification.totalShieldsRepelled ?? 0);
+    // The server recomputes XP from stored sessions, so its total is
+    // authoritative: lost stakes stay lost. Level is derived from XP on read.
+    const targetTotalXp =
+      typeof payload.gamification.totalXp === "number" ? payload.gamification.totalXp : current.totalXp;
+    const targetLevel = calculateLevelFromTotalXp(targetTotalXp).level;
+    const targetTokens =
+      typeof payload.gamification.streakTokens === "number" ? payload.gamification.streakTokens : current.streakTokens;
+    const targetShields =
+      typeof payload.gamification.totalShieldsRepelled === "number"
+        ? payload.gamification.totalShieldsRepelled
+        : current.totalShieldsRepelled;
 
-    const mergedAchievementIds = Array.from(
-      new Set([
-        ...current.unlockedAchievementIds,
-        ...(payload.gamification.unlockedAchievementIds || []),
-      ])
-    );
-
-    const mergedAchievementDates = {
-      ...(current.unlockedAchievementDates || {}),
-      ...(payload.gamification.unlockedAchievementDates || {}),
-    };
+    // Achievements are also decided by the server from stored sessions
+    const mergedAchievementIds = Array.isArray(payload.gamification.unlockedAchievementIds)
+      ? payload.gamification.unlockedAchievementIds
+      : current.unlockedAchievementIds;
+    const mergedAchievementDates = Array.isArray(payload.gamification.unlockedAchievementIds)
+      ? payload.gamification.unlockedAchievementDates || {}
+      : current.unlockedAchievementDates || {};
 
     saveStoredGamification({
       ...current,
@@ -504,153 +513,6 @@ export function applyStateToDevice(rawPayload: Partial<SyncPayload>): void {
   }
 
   localStorage.setItem(LAST_SYNC_KEY, new Date().toISOString());
-}
-
-/**
- * Merges local device state into a cloud payload without duplicates.
- */
-export function mergeLocalWithCloud(
-  local: SyncPayload,
-  cloud: Partial<SyncPayload>
-): SyncPayload {
-  // Merge blocklists by URL/domain
-  const cloudEndpoints = cloud.blocklist || [];
-  const existingUrls = new Set(
-    cloudEndpoints.map((e) => (e.url || e.domain || "").toLowerCase())
-  );
-  const mergedBlocklist: BlocklistEndpoint[] = [...cloudEndpoints];
-
-  for (const localEndpoint of local.blocklist) {
-    const urlKey = (localEndpoint.url || localEndpoint.domain || "").toLowerCase();
-    if (!existingUrls.has(urlKey)) {
-      mergedBlocklist.push(localEndpoint);
-      existingUrls.add(urlKey);
-    }
-  }
-
-  // Merge shortcuts: local overrides take precedence if modified
-  const cloudShortcuts = cloud.shortcuts || [];
-  const mergedShortcuts: SerializedShortcut[] = [];
-  const handledActions = new Set<string>();
-
-  for (const s of local.shortcuts) {
-    mergedShortcuts.push(s);
-    handledActions.add(s.actionType);
-  }
-  for (const s of cloudShortcuts) {
-    if (!handledActions.has(s.actionType)) {
-      mergedShortcuts.push(s);
-      handledActions.add(s.actionType);
-    }
-  }
-
-  // Merge sessions without duplicates
-  const cloudSessions = cloud.sessions || [];
-  const existingSessionIds = new Set(cloudSessions.map((s) => s.id));
-  const mergedSessions = [...cloudSessions];
-  for (const s of local.sessions || []) {
-    if (!existingSessionIds.has(s.id)) {
-      mergedSessions.push(s);
-      existingSessionIds.add(s.id);
-    }
-  }
-
-  // Merge gamification (highest progress wins)
-  let mergedGamification: Partial<UserGamificationState> | undefined = undefined;
-  if (local.gamification || cloud.gamification) {
-    const lg = local.gamification;
-    const cg = cloud.gamification;
-    const totalXp = Math.max(lg?.totalXp ?? 0, cg?.totalXp ?? 0);
-    const level = Math.max(lg?.level ?? 1, cg?.level ?? 1);
-    const streakTokens = Math.max(lg?.streakTokens ?? 2, cg?.streakTokens ?? 2);
-    const totalShieldsRepelled = Math.max(lg?.totalShieldsRepelled ?? 0, cg?.totalShieldsRepelled ?? 0);
-
-    const mergedUnlockedIds = Array.from(
-      new Set([
-        ...(lg?.unlockedAchievementIds || []),
-        ...(cg?.unlockedAchievementIds || []),
-      ])
-    );
-
-    const mergedDates = {
-      ...(cg?.unlockedAchievementDates || {}),
-      ...(lg?.unlockedAchievementDates || {}),
-    };
-
-    mergedGamification = {
-      ...(cg || {}),
-      ...(lg || {}),
-      totalXp,
-      level,
-      streakTokens,
-      totalShieldsRepelled,
-      unlockedAchievementIds: mergedUnlockedIds,
-      unlockedAchievementDates: mergedDates,
-    };
-  }
-
-  // Merge presets
-  const cloudPresets = cloud.presets || [];
-  const existingPresetNames = new Set(cloudPresets.map((p) => p.name.toLowerCase()));
-  const mergedPresets: TimerPresetPayload[] = [...cloudPresets];
-  for (const p of local.presets || []) {
-    if (!existingPresetNames.has(p.name.toLowerCase())) {
-      mergedPresets.push(p);
-      existingPresetNames.add(p.name.toLowerCase());
-    }
-  }
-
-  // Merge streak: highest numbers win
-  let mergedStreak: Partial<UserStreakPayload> | undefined = undefined;
-  if (local.streak || cloud.streak) {
-    const ls = local.streak;
-    const cs = cloud.streak;
-    mergedStreak = {
-      currentStreak: Math.max(ls?.currentStreak ?? 0, cs?.currentStreak ?? 0),
-      longestStreak: Math.max(ls?.longestStreak ?? 0, cs?.longestStreak ?? 0),
-      totalFocusHours: Math.max(ls?.totalFocusHours ?? 0, cs?.totalFocusHours ?? 0),
-      lastActiveDate: ls?.lastActiveDate || cs?.lastActiveDate || new Date().toISOString(),
-    };
-  }
-
-  // Merge deflection logs (union of up to 100 recent)
-  const existingLogKeys = new Set((cloud.deflectionLogs || []).map((l) => `${l.domain}_${l.timestamp}`));
-  const mergedLogs: DeflectionLogPayload[] = [...(cloud.deflectionLogs || [])];
-  for (const log of local.deflectionLogs || []) {
-    const key = `${log.domain}_${log.timestamp}`;
-    if (!existingLogKeys.has(key)) {
-      mergedLogs.push(log);
-      existingLogKeys.add(key);
-    }
-  }
-  mergedLogs.sort((a, b) => b.timestamp - a.timestamp);
-
-  return {
-    blocklist: mergedBlocklist,
-    shortcuts: mergedShortcuts,
-    settings: { ...(cloud.settings || {}), ...(local.settings || {}) },
-    presets: mergedPresets,
-    streak: mergedStreak,
-    sessions: mergedSessions,
-    gamification: mergedGamification,
-    primaryAnchor: local.primaryAnchor || cloud.primaryAnchor,
-    sessionIntent: local.sessionIntent || cloud.sessionIntent,
-    visualMode: local.visualMode || cloud.visualMode,
-    shortcutsEnabled: local.shortcutsEnabled ?? cloud.shortcutsEnabled,
-    spotifyPrefs: { ...(cloud.spotifyPrefs || {}), ...(local.spotifyPrefs || {}) },
-    deflectionLogs: mergedLogs.slice(0, 100),
-    intentWhitelist: local.intentWhitelist && local.intentWhitelist.length > 0 ? local.intentWhitelist : cloud.intentWhitelist,
-    stakeVault: local.stakeVault || cloud.stakeVault
-      ? {
-          activeStakeXp: local.stakeVault?.activeStakeXp ?? cloud.stakeVault?.activeStakeXp ?? 0,
-          totalStakeWon: Math.max(local.stakeVault?.totalStakeWon || 0, cloud.stakeVault?.totalStakeWon || 0),
-          totalStakeLost: Math.max(local.stakeVault?.totalStakeLost || 0, cloud.stakeVault?.totalStakeLost || 0),
-          lastOutcome: local.stakeVault?.lastOutcome || cloud.stakeVault?.lastOutcome || null,
-        }
-      : undefined,
-    exportedAt: new Date().toISOString(),
-    version: "1.0.0",
-  };
 }
 
 /**

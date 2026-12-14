@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { useTheme } from "../../context/theme-context";
@@ -34,6 +34,7 @@ interface UserDirectoryItem {
 	name: string;
 	email: string | null;
 	avatarUrl: string | null;
+	emailVerified?: boolean;
 	isSuperAdmin: boolean;
 	createdAt: string;
 	lastActiveAt: string;
@@ -158,6 +159,9 @@ interface AdminPayload {
 		isRedactedSummary?: boolean;
 	}>;
 	users: UserDirectoryItem[];
+	/** Users matching the current search; `users` holds at most `usersLimit` of them. */
+	usersTotal?: number;
+	usersLimit?: number;
 }
 
 function formatDurationMMSS(seconds: number): string {
@@ -227,6 +231,9 @@ export default function SuperadminDashboard({
 		"focusHours"
 	);
 	const [userSearch, setUserSearch] = useState<string>("");
+	// The directory is capped server-side, so searches also run on the server
+	const serverSearchRef = useRef<string>("");
+	const [serverSearch, setServerSearch] = useState<string>("");
 	const [userFilter, setUserFilter] = useState<
 		"ALL" | "ACTIVE_TIMER" | "STREAK" | "SUPERADMIN"
 	>("ALL");
@@ -273,15 +280,6 @@ export default function SuperadminDashboard({
 							if (isRunningNow || isPausedMid) {
 								const anchor = localStorage.getItem("dnd_primary_anchor") || "";
 								const intent = localStorage.getItem("dnd_session_intent") || "";
-								let ephemeralGuestId =
-									localStorage.getItem("dnd_ephemeral_pulse_id") ||
-									sessionStorage.getItem("dnd_ephemeral_pulse_id") ||
-									"";
-								if (!ephemeralGuestId) {
-									ephemeralGuestId = `anon_${Math.random().toString(36).slice(2, 10)}`;
-									localStorage.setItem("dnd_ephemeral_pulse_id", ephemeralGuestId);
-									sessionStorage.setItem("dnd_ephemeral_pulse_id", ephemeralGuestId);
-								}
 								await fetch("/api/timer/status", {
 									method: "POST",
 									headers: { "Content-Type": "application/json" },
@@ -295,7 +293,6 @@ export default function SuperadminDashboard({
 										cycle: parsed.cycle || 1,
 										totalCycles: localTotalCycles || 4,
 										hasAnchor: Boolean(anchor.trim() || intent.trim()),
-										ephemeralGuestId,
 									}),
 								}).catch(() => {});
 							}
@@ -303,7 +300,8 @@ export default function SuperadminDashboard({
 					} catch {}
 				}
 
-				const res = await fetch("/api/admin", {
+				const q = serverSearchRef.current;
+				const res = await fetch(`/api/admin${q ? `?q=${encodeURIComponent(q)}` : ""}`, {
 					method: "GET",
 					cache: "no-store",
 				});
@@ -328,6 +326,18 @@ export default function SuperadminDashboard({
 		},
 		[router, localTotalCycles]
 	);
+
+	// Debounce the directory search before asking the server
+	useEffect(() => {
+		const timer = setTimeout(() => setServerSearch(userSearch.trim()), 400);
+		return () => clearTimeout(timer);
+	}, [userSearch]);
+
+	useEffect(() => {
+		if (serverSearchRef.current === serverSearch) return;
+		serverSearchRef.current = serverSearch;
+		fetchDashboardData(true);
+	}, [serverSearch, fetchDashboardData]);
 
 	// Initial fetch + 15-second auto-polling
 	useEffect(() => {
@@ -1629,7 +1639,10 @@ export default function SuperadminDashboard({
 							className={`text-[10px] font-bold uppercase tracking-wider ${mutedText}`}
 						>
 							CLOUD SYNC ROSTER • SHOWING {filteredAndSortedUsers.length} OF{" "}
-							{data?.users.length || 0}
+							{data?.usersTotal ?? data?.users.length ?? 0}
+							{data?.usersTotal && data.usersLimit && data.usersTotal > data.usersLimit
+								? ` (MOST RECENT ${data.usersLimit} LOADED, SEARCH TO FIND OTHERS)`
+								: ""}
 						</span>
 						<div className="flex items-center gap-4">
 							<h2 className="text-base font-bold">

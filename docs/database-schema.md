@@ -29,6 +29,12 @@ erDiagram
     users ||--o{ daily_focus_metrics : "aggregates"
     users ||--o{ user_shortcuts : "customizes"
     users ||--o{ timer_presets : "saves"
+    users ||--o{ user_preferences : "stores"
+    users ||--o| live_timer_sessions : "runs"
+    users ||--o{ challenges : "sends / accepts"
+    users ||--o{ auth_sessions : "signs in with"
+    users ||--o{ email_verification_tokens : "verifies with"
+    users ||--o{ password_reset_tokens : "resets with"
 
     tags ||--o{ focus_sessions : "categorizes"
     focus_sessions ||--o{ deflection_events : "contains"
@@ -124,6 +130,14 @@ Represents the current lifecycle status of a session:
 - `STOPPED`: Manually terminated before time elapsed.
 - `CANCELLED`: Abandoned session.
 
+Only finished sessions (`COMPLETED`, `STOPPED`, `CANCELLED`) are stored in `focus_sessions`; timers in progress live in `live_timer_sessions`.
+
+### 3.5 `LiveTimerStatus`
+- `RUNNING`, `PAUSED`: state of a timer currently shown on the admin live feed.
+
+### 3.6 `ChallengeStatus`
+- `PENDING` → `ACCEPTED` → `WON` or `LOST`.
+
 ### 3.3 `BlockingBehavior`
 Controls extension blocking enforcement policy:
 - `STRICT`: Blocking rules remain active even when the timer is paused.
@@ -149,6 +163,7 @@ Stores core user identity and serves as the anchor for all personalized data.
 | `name` | String | Nullable | User display name. |
 | `passwordHash` | String | Nullable | `scrypt` salt and hash (`salt:key`). |
 | `avatarUrl` | String | Nullable | Profile image URL. |
+| `emailVerified` | DateTime | Nullable | When the email was confirmed (verification link or Google sign-in). Required for superadmin access. |
 | `createdAt` | DateTime | `@default(now())` | Account registration date. |
 | `updatedAt` | DateTime | `@updatedAt` | Last profile update. |
 
@@ -191,6 +206,8 @@ Individual records of focused work sessions and completed breaks.
 | `plannedDuration` | Int | Required | Target duration in seconds. |
 | `actualDuration` | Int | Required | Actual focused duration in seconds. |
 | `deflectionsCount`| Int | Default `0` | Number of deflected distraction attempts. |
+| `stakeXp` | Int | Default `0` | XP staked on this session (0–500); won if completed, lost otherwise. |
+| `cycle` / `totalCycles` | Int | Default `1` / `4` | Position in the focus cycle (used by the Ultradian Flow milestone). |
 | `startedAt` | DateTime | Default `now()` | Start timestamp. |
 | `completedAt` | DateTime | Nullable | Completion timestamp. |
 
@@ -203,7 +220,7 @@ Target domains registered for distraction blocking.
 | :--- | :--- | :--- | :--- |
 | `id` | String | PK (`cuid`) | Unique identifier. |
 | `userId` | String | FK, Cascade | Associated user ID. |
-| `url` | String | Required | Domain name (e.g., `youtube.com`). |
+| `url` | String | Required, unique per user (`@@unique([userId, url])`) | Normalized domain name without `www.` (e.g., `youtube.com`). |
 | `deflections` | Int | `0` | Cumulative deflection tally. |
 | `active` | Boolean | `true` | Blocking enabled/disabled toggle. |
 | `icon` | String | `"link"` | UI category icon name. |
@@ -250,6 +267,8 @@ Custom keybindings mapped to application actions (e.g. `["Space"]` for toggle ti
 | `actionType` | String | Required | Action identifier (e.g. `toggleTimer`). |
 | `keys` | String[] | Required | Key array (e.g. `["Ctrl", "Alt", "F"]`). |
 
+Action types starting with `__` are rejected; preferences and challenges have their own tables.
+
 ---
 
 ### 4.8 `UserStreak` (`user_streaks`)
@@ -295,13 +314,33 @@ Relational record of unlocked focus milestones and badges for an authenticated u
 
 ---
 
+### 4.11 `UserPreference` (`user_preferences`)
+Key/value preferences synced across devices, one row per key (`@@unique([userId, key])`). Keys are listed in `lib/preferences.ts` (`visual_mode`, `primary_anchor`, `stake_vault`, `time_zone`, …). `value` holds a string or JSON text.
+
+### 4.12 `LiveTimerSession` (`live_timer_sessions`)
+One row per running or paused timer, keyed by `userId` or, for guests, a tab-scoped `guestCode` (both unique). Holds mode, status, planned/remaining duration, `endsAt`, `pausedAt`, cycle info, `hasAnchor` and the deflection count. Rows are deleted when the timer stops and swept when stale (running 2+ minutes past `endsAt`, or paused untouched for 2+ hours).
+
+### 4.13 `Challenge` (`challenges`)
+Friend focus challenges: `id` (`ch_…`), `challengerId`/`challengerName`, `betXp`, `status` (`ChallengeStatus`), `accepterId`/`accepterName`, and `createdAt`/`acceptedAt`/`resolvedAt`. Resolved by the server from the accepter's stored sessions.
+
+### 4.14 `AuthSession` (`auth_sessions`)
+Server-side record of each sign-in: `userId`, `createdAt`, `expiresAt` (30 days), `revokedAt`, `lastSeenAt` (updated at most every 5 minutes). Session cookies carry this id; revoked or expired sessions are rejected.
+
+### 4.15 `EmailVerificationToken` (`email_verification_tokens`)
+Pending email confirmations: `userId`, `tokenHash` (SHA-256 of the emailed token, unique; the token itself is never stored), `expiresAt` (24 hours). Deleted when used or replaced.
+
+### 4.16 `PasswordResetToken` (`password_reset_tokens`)
+Pending password resets, same shape as email verification tokens but valid for 1 hour. Using one sets the new password, deletes the user's other reset and verification tokens, and revokes all of their `auth_sessions`.
+
+---
+
 ## 5. Database Commands
 
 ```bash
 # Generate Prisma Client code
 pnpm prisma:generate
 
-# Apply migrations in development
+# Apply migrations in development (creates a new migration when the schema changed)
 pnpm prisma:migrate
 
 # Deploy migrations in production

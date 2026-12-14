@@ -6,7 +6,15 @@ export async function GET() {
   return NextResponse.json(
     {
       authenticated: !!user,
-      user: user || null,
+      user: user
+        ? {
+            id: user.id,
+            email: user.email,
+            name: user.name,
+            avatarUrl: user.avatarUrl,
+            emailVerified: Boolean(user.emailVerified),
+          }
+        : null,
     },
     {
       headers: {

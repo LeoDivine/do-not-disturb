@@ -230,14 +230,14 @@ sequenceDiagram
 
 Do Not Disturb operates on a **Local-First** design pattern:
 - **Guest Users**: All session logs (with goals, milestones, and notes), custom timer presets, blocklists, shortcuts and master toggles, UI visual themes, active focus anchors, granular deflection event logs, streak metrics, Flow XP, level tiers, and unlocked achievements are persisted in the browser's `localStorage` and `IndexedDB`. No network calls or accounts are required.
-- **Authenticated Users**: On signup (`/api/auth/register`) or login (`/api/auth/login`, `/api/auth/google`), the entire local guest state is automatically pushed, seeded into PostgreSQL, and merged bi-directionally via `/api/sync`. Subsequent mutations update both local cache and PostgreSQL.
+- **Authenticated Users**: On signup (`/api/auth/register`) or sign-in (Auth.js credentials/Google, or `POST /api/auth/google`), the client pushes the entire local guest state through `POST /api/sync`, the single validated write path, and applies the merged result it returns. Subsequent mutations update both local cache and PostgreSQL.
 
 ### 5.2 Conflict Resolution
 
 When reconciling client and server state:
 - **Blocklist**: Union of unique normalized hostnames (`example.com`). If active flags differ, client takes precedence during an explicit local toggle.
 - **Settings & Presets**: Most recently updated timestamp (`updatedAt`) wins. Reconciles timer durations, break cadences, strict blocking, completion chime, acoustic presets, volume levels, and `autoPlayAudio` (timer auto-play). Custom presets are matched by name and deduplicated.
-- **UI Preferences & Toggles**: Visualizer mode (`__visual_mode__`), shortcut master toggles (`__shortcuts_enabled__`), active focus anchors (`__primary_anchor__`, `__session_intent__`), and Spotify preferences (`__spotify_prefs__`) are persisted as metadata entries.
+- **UI Preferences & Toggles**: Visualizer mode, shortcut master toggle, focus anchors, session intent, Spotify preferences, stake vault and time zone are stored one row per key in `user_preferences` (keys in `lib/preferences.ts`); the most recent push wins.
 - **Sessions & History**: Idempotent insert based on session ID (`cuid`) and start timestamp. Focus goals, intent milestones, and post-sprint retrospective notes are fully preserved.
 - **Deflection Events**: Granular deflection event logs are matched by timestamp and URL, mapped to the user's blocked website entities, and cumulatively appended.
 - **Gamification & Flow XP**: Progress-preserving reconciliation. The highest `level` and cumulative `totalXp` win, available `streakTokens` and intercepted `totalShieldsRepelled` take the maximum value, and unlocked achievements are reconciled as a set union across all authenticated devices.

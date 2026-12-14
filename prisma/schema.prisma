@@ -39,29 +39,49 @@ enum ThemePreference {
   SYSTEM
 }
 
+enum LiveTimerStatus {
+  RUNNING
+  PAUSED
+}
+
+enum ChallengeStatus {
+  PENDING
+  ACCEPTED
+  WON
+  LOST
+}
+
 // =============================================================================
 // USER & SETTINGS
 // =============================================================================
 
 model User {
-  id              String             @id @default(cuid())
-  email           String?            @unique
-  name            String?
-  passwordHash    String?
-  avatarUrl       String?
-  settings        UserSettings?
-  sessions        FocusSession[]
-  blockedWebsites BlockedWebsite[]
-  deflections     DeflectionEvent[]
-  tags            Tag[]
-  dailyMetrics    DailyFocusMetric[]
-  shortcuts       UserShortcut[]
-  presets         TimerPreset[]
-  streak          UserStreak?
-  gamification    UserGamification?
-  achievements    UserAchievement[]
-  createdAt       DateTime           @default(now())
-  updatedAt       DateTime           @updatedAt
+  id                  String                   @id @default(cuid())
+  email               String?                  @unique
+  emailVerified       DateTime? // Set when the address is proven (verification link or Google)
+  name                String?
+  passwordHash        String?
+  avatarUrl           String?
+  settings            UserSettings?
+  sessions            FocusSession[]
+  blockedWebsites     BlockedWebsite[]
+  deflections         DeflectionEvent[]
+  tags                Tag[]
+  dailyMetrics        DailyFocusMetric[]
+  shortcuts           UserShortcut[]
+  presets             TimerPreset[]
+  streak              UserStreak?
+  gamification        UserGamification?
+  achievements        UserAchievement[]
+  preferences         UserPreference[]
+  authSessions        AuthSession[]
+  verificationTokens  EmailVerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  liveTimer           LiveTimerSession?
+  challengesSent      Challenge[]              @relation("ChallengeChallenger")
+  challengesAccepted  Challenge[]              @relation("ChallengeAccepter")
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
 
   @@map("users")
 }
@@ -119,9 +139,11 @@ model FocusSession {
   goal   String? // Primary focus anchor e.g. "Finish presentation slides"
   intent String? // Milestone or immediate intent
 
-  plannedDuration   Int // Planned session duration in seconds (e.g. 1500 for 25 mins)
-  actualDuration    Int // Total elapsed focused seconds
-  remainingDuration Int? // Remaining seconds when paused or ended early
+  plannedDuration Int // Planned session duration in seconds (e.g. 1500 for 25 mins)
+  actualDuration  Int // Total elapsed focused seconds
+
+  // XP staked in the Loss Aversion Vault for this session: won if COMPLETED, lost otherwise
+  stakeXp Int @default(0)
 
   cycle       Int @default(1)
   totalCycles Int @default(4)
@@ -129,8 +151,6 @@ model FocusSession {
   deflectionsCount Int @default(0) // Count of distracted website attempts deflected
 
   startedAt   DateTime  @default(now())
-  endsAt      DateTime?
-  pausedAt    DateTime?
   completedAt DateTime?
 
   notes String?
@@ -171,7 +191,7 @@ model BlockedWebsite {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([userId])
+  @@unique([userId, url])
   @@index([url])
   @@index([active])
   @@map("blocked_websites")
@@ -306,37 +326,155 @@ model UserStreak {
 // =============================================================================
 
 model UserGamification {
-  id                   String   @id @default(cuid())
-  userId               String   @unique
-  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  level                Int      @default(1)
-  currentXp            Int      @default(0)
-  nextLevelXp          Int      @default(300)
-  totalXp              Int      @default(0)
-  streakTokens         Int      @default(2) // Compassionate rest / freeze day tokens
-  totalShieldsRepelled Int      @default(0) // Lifetime deflections blocked
+  level                Int     @default(1)
+  currentXp            Int     @default(0)
+  nextLevelXp          Int     @default(300)
+  totalXp              Int     @default(0)
+  streakTokens         Int     @default(2) // Compassionate rest / freeze day tokens
+  totalShieldsRepelled Int     @default(0) // Lifetime deflections blocked
   lastActiveDate       String?
 
-  createdAt            DateTime @default(now())
-  updatedAt            DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@map("user_gamification")
 }
 
 model UserAchievement {
-  id            String   @id @default(cuid())
-  userId        String
-  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   achievementId String // e.g. "first_spark", "digital_fortress"
   unlockedAt    DateTime @default(now())
 
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([userId, achievementId])
   @@index([userId])
   @@map("user_achievements")
 }
 
+// =============================================================================
+// PREFERENCES (key/value settings that have no dedicated column)
+// =============================================================================
+
+model UserPreference {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  key   String // e.g. "visual_mode", "spotify_prefs", "time_zone"
+  value String // Plain string, or JSON for structured values
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([userId, key])
+  @@index([key])
+  @@map("user_preferences")
+}
+
+// =============================================================================
+// LIVE TIMERS (ephemeral "who is focusing now" state, one row per user/guest)
+// =============================================================================
+
+model LiveTimerSession {
+  id        String  @id @default(cuid())
+  userId    String? @unique
+  user      User?   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  guestCode String? @unique // e.g. "#GUEST-A1B2C3", tab-scoped anonymous id
+
+  mode              SessionMode
+  status            LiveTimerStatus
+  plannedDuration   Int
+  remainingDuration Int
+  startedAt         DateTime
+  endsAt            DateTime?
+  pausedAt          DateTime?
+  cycle             Int             @default(1)
+  totalCycles       Int             @default(4)
+  hasAnchor         Boolean         @default(false)
+  deflectionsCount  Int             @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, endsAt])
+  @@index([updatedAt])
+  @@map("live_timer_sessions")
+}
+
+// =============================================================================
+// FRIEND CHALLENGES
+// =============================================================================
+
+model Challenge {
+  id             String          @id // Public id, e.g. "ch_Ab3dE5fG7hI9"
+  challengerId   String
+  challenger     User            @relation("ChallengeChallenger", fields: [challengerId], references: [id], onDelete: Cascade)
+  challengerName String
+  betXp          Int
+  status         ChallengeStatus @default(PENDING)
+  accepterId     String?
+  accepter       User?           @relation("ChallengeAccepter", fields: [accepterId], references: [id], onDelete: SetNull)
+  accepterName   String?
+
+  createdAt  DateTime  @default(now())
+  acceptedAt DateTime?
+  resolvedAt DateTime?
+
+  @@index([challengerId, createdAt])
+  @@index([accepterId, createdAt])
+  @@map("challenges")
+}
+
+// =============================================================================
+// AUTHENTICATION (revocable sign-in sessions, email verification)
+// =============================================================================
+
+model AuthSession {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  lastSeenAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model EmailVerificationToken {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String   @unique // SHA-256 of the emailed token; the token itself is never stored
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String   @unique // SHA-256 of the emailed token; the token itself is never stored
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}

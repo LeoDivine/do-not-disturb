@@ -1,10 +1,18 @@
 {
 	"manifest_version": 3,
 	"name": "Do Not Disturb — Focus Guard",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "Companion browser extension for Do Not Disturb to deflect distracting websites during focus sessions.",
-	"permissions": ["declarativeNetRequest", "storage", "alarms", "tabs", "idle", "notifications"],
-	"host_permissions": ["<all_urls>"],
+	"permissions": [
+		"declarativeNetRequest",
+		"storage",
+		"alarms",
+		"tabs",
+		"notifications"
+	],
+	"host_permissions": [
+		"<all_urls>"
+	],
 	"background": {
 		"service_worker": "background.js"
 	},
@@ -59,26 +67,22 @@
 				"http://127.0.0.1:4173/*",
 				"http://127.0.0.1:8080/*",
 				"https://do-not-disturb.vercel.app/*",
-				"http://do-not-disturb.vercel.app/*",
 				"https://donotdistrb.com/*",
 				"https://www.donotdistrb.com/*",
-				"http://donotdistrb.com/*",
-				"http://www.donotdistrb.com/*",
-				"https://*.donotdistrb.com/*",
-				"http://*.donotdistrb.com/*",
-				"https://donotdisturb.com/*",
-				"https://www.donotdisturb.com/*",
-				"http://donotdisturb.com/*",
-				"http://www.donotdisturb.com/*",
-				"https://*.donotdisturb.com/*",
-				"http://*.donotdisturb.com/*"
+				"https://*.donotdistrb.com/*"
 			],
-			"js": ["content.js"],
+			"js": [
+				"content.js"
+			],
 			"run_at": "document_start"
 		},
 		{
-			"matches": ["<all_urls>"],
-			"js": ["focus-guard.js"],
+			"matches": [
+				"<all_urls>"
+			],
+			"js": [
+				"focus-guard.js"
+			],
 			"run_at": "document_idle"
 		}
 	],
@@ -113,25 +117,20 @@
 			"http://127.0.0.1:4173/*",
 			"http://127.0.0.1:8080/*",
 			"https://do-not-disturb.vercel.app/*",
-			"http://do-not-disturb.vercel.app/*",
 			"https://donotdistrb.com/*",
 			"https://www.donotdistrb.com/*",
-			"http://donotdistrb.com/*",
-			"http://www.donotdistrb.com/*",
-			"https://*.donotdistrb.com/*",
-			"http://*.donotdistrb.com/*",
-			"https://donotdisturb.com/*",
-			"https://www.donotdisturb.com/*",
-			"http://donotdisturb.com/*",
-			"http://www.donotdisturb.com/*",
-			"https://*.donotdisturb.com/*",
-			"http://*.donotdisturb.com/*"
+			"https://*.donotdistrb.com/*"
 		]
 	},
 	"web_accessible_resources": [
 		{
-			"resources": ["blocked.html", "icons/*"],
-			"matches": ["<all_urls>"]
+			"resources": [
+				"blocked.html",
+				"icons/*"
+			],
+			"matches": [
+				"<all_urls>"
+			]
 		}
 	]
 }

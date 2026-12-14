@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "../../../../../lib/prisma";
 import { getSuperAdminUser, isSuperAdminEmail } from "../../../../../lib/auth";
+import { deleteUserAccount } from "../../../../../lib/account";
 
 export async function DELETE(
 	_req: NextRequest,
@@ -49,12 +50,7 @@ export async function DELETE(
 			);
 		}
 
-		// Delete focus sessions explicitly (FocusSession uses onDelete: SetNull in schema)
-		// and then delete the user record (which cascades to settings, blocklist, streak, gamification, etc.)
-		await prisma.$transaction([
-			prisma.focusSession.deleteMany({ where: { userId: id } }),
-			prisma.user.delete({ where: { id } }),
-		]);
+		await deleteUserAccount(id);
 
 		return NextResponse.json({
 			success: true,

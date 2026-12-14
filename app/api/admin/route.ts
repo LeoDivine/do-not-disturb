@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "../../../lib/prisma";
 import { getSuperAdminUser, isSuperAdminEmail } from "../../../lib/auth";
+import { sweepStaleLiveTimers } from "../../../lib/live-timers";
+import { pruneAuthSessions } from "../../../lib/auth/sessions";
+import { Prisma } from "../../../lib/generated/prisma/client";
 
 const CURATED_PUBLIC_DOMAINS = new Set([
 	"youtube.com",
@@ -19,7 +22,18 @@ const CURATED_PUBLIC_DOMAINS = new Set([
 	"threads.net",
 ]);
 
-export async function GET() {
+/** Most users returned in the directory; search narrows the list server-side. */
+const USER_DIRECTORY_LIMIT = 500;
+
+const num = (v: unknown) => Number(v ?? 0);
+const pct = (part: number, whole: number) =>
+	whole > 0 ? Number(((part / whole) * 100).toFixed(1)) : 0;
+
+/**
+ * Superadmin overview. Platform figures are computed with SQL aggregates so
+ * the cost doesn't grow with every row; only one page of users is loaded.
+ */
+export async function GET(req: NextRequest) {
 	try {
 		const adminUser = await getSuperAdminUser();
 		if (!adminUser) {
@@ -29,389 +43,350 @@ export async function GET() {
 			);
 		}
 
+		const searchQuery = (req.nextUrl.searchParams.get("q") || "").trim().slice(0, 100);
+
 		const now = new Date();
 		const nowMs = now.getTime();
-
-		// Time boundaries
-		const startOfToday = new Date(
-			now.getFullYear(),
-			now.getMonth(),
-			now.getDate()
-		);
+		const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
 		const sevenDaysAgo = new Date(nowMs - 7 * 24 * 60 * 60 * 1000);
 		const thirtyDaysAgo = new Date(nowMs - 30 * 24 * 60 * 60 * 1000);
 		const twentyFourHoursAgo = new Date(nowMs - 24 * 60 * 60 * 1000);
+		const trendStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13);
 
-		// Clean up expired RUNNING sessions (> 2 mins past endsAt) and abandoned PAUSED sessions (> 2 hours)
-		const twoMinsAgo = new Date(nowMs - 2 * 60 * 1000);
-		const twoHoursAgo = new Date(nowMs - 2 * 60 * 60 * 1000);
-		await prisma.focusSession
-			.deleteMany({
-				where: {
+		await sweepStaleLiveTimers(true);
+
+		const userWhere: Prisma.UserWhereInput = searchQuery
+			? {
 					OR: [
-						{
-							status: "RUNNING",
-							endsAt: { lt: twoMinsAgo },
-						},
-						{
-							status: "PAUSED",
-							updatedAt: { lt: twoHoursAgo },
-						},
+						{ name: { contains: searchQuery, mode: "insensitive" } },
+						{ email: { contains: searchQuery, mode: "insensitive" } },
 					],
-				},
-			})
-			.catch(() => {});
+				}
+			: {};
 
-		// Fetch all required datasets in parallel
 		const [
-			users,
-			allSessions,
-			blockedWebsites,
+			totalUsers,
+			newUsersToday,
+			newUsersThisWeek,
+			newUsersThisMonth,
+			directoryUsers,
+			matchingUsersCount,
+			liveTimers,
+			focusTotals,
+			protocolRows,
+			hourlyRows,
+			trendRows,
+			signupRows,
+			activeUserRows,
+			activationRows,
+			settingsAgg,
+			domainRows,
+			blocklistTotals,
 			deflectionEventsToday,
 			totalDeflectionEvents,
 			orphanedDeflectionsCount,
-			visualModeShortcuts,
-			customPresetUserGroups,
+			visualModeRows,
+			customPresetUsers,
+			shieldsAgg,
+			sessionsRows,
 		] = await Promise.all([
+			prisma.user.count(),
+			prisma.user.count({ where: { createdAt: { gte: startOfToday } } }),
+			prisma.user.count({ where: { createdAt: { gte: sevenDaysAgo } } }),
+			prisma.user.count({ where: { createdAt: { gte: thirtyDaysAgo } } }),
 			prisma.user.findMany({
+				where: userWhere,
 				include: {
 					settings: true,
 					streak: true,
 					gamification: true,
+					liveTimer: true,
 					_count: {
-						select: {
-							blockedWebsites: true,
-							achievements: true,
-							presets: true,
-						},
+						select: { blockedWebsites: true, achievements: true },
 					},
 				},
-				orderBy: { createdAt: "desc" },
+				orderBy: { updatedAt: "desc" },
+				take: USER_DIRECTORY_LIMIT,
 			}),
-			prisma.focusSession.findMany({
+			prisma.user.count({ where: userWhere }),
+			prisma.liveTimerSession.findMany({
 				include: {
-					user: {
-						select: {
-							id: true,
-							name: true,
-							email: true,
-							avatarUrl: true,
-						},
-					},
+					user: { select: { id: true, name: true, email: true, avatarUrl: true } },
 				},
-				orderBy: { startedAt: "desc" },
+				orderBy: { updatedAt: "desc" },
 			}),
-			prisma.blockedWebsite.findMany({
-				select: {
-					userId: true,
-					url: true,
-					active: true,
-					deflections: true,
-				},
+			prisma.$queryRaw<
+				Array<{
+					completed: bigint;
+					stopped: bigint;
+					total_seconds: bigint | null;
+					today_seconds: bigint | null;
+					week_seconds: bigint | null;
+					with_anchor: bigint;
+					all_deflections: bigint | null;
+					orphaned: bigint;
+				}>
+			>`
+				SELECT
+					COUNT(*) FILTER (WHERE "mode" = 'FOCUS' AND "status" = 'COMPLETED') AS completed,
+					COUNT(*) FILTER (WHERE "mode" = 'FOCUS' AND "status" = 'STOPPED') AS stopped,
+					SUM(GREATEST("actualDuration", 0)) FILTER (WHERE "mode" = 'FOCUS') AS total_seconds,
+					SUM(GREATEST("actualDuration", 0)) FILTER (WHERE "mode" = 'FOCUS' AND "startedAt" >= ${startOfToday}) AS today_seconds,
+					SUM(GREATEST("actualDuration", 0)) FILTER (WHERE "mode" = 'FOCUS' AND "startedAt" >= ${sevenDaysAgo}) AS week_seconds,
+					COUNT(*) FILTER (WHERE "mode" = 'FOCUS' AND ("goal" IS NOT NULL OR "intent" IS NOT NULL)) AS with_anchor,
+					SUM("deflectionsCount") AS all_deflections,
+					COUNT(*) FILTER (WHERE "userId" IS NULL) AS orphaned
+				FROM "focus_sessions"
+				WHERE "status" IN ('COMPLETED', 'STOPPED', 'CANCELLED')
+			`,
+			prisma.$queryRaw<Array<{ protocol: string; count: bigint }>>`
+				SELECT COALESCE(NULLIF(btrim("protocol"), ''), 'Deep Focus (25m)') AS protocol, COUNT(*) AS count
+				FROM "focus_sessions"
+				WHERE "mode" = 'FOCUS' AND "status" IN ('COMPLETED', 'STOPPED', 'CANCELLED')
+				GROUP BY 1
+				ORDER BY count DESC
+				LIMIT 6
+			`,
+			prisma.$queryRaw<Array<{ hour: number; count: bigint }>>`
+				SELECT EXTRACT(HOUR FROM "startedAt")::int AS hour, COUNT(*) AS count
+				FROM "focus_sessions"
+				WHERE "mode" = 'FOCUS' AND "status" IN ('COMPLETED', 'STOPPED', 'CANCELLED')
+				GROUP BY 1
+			`,
+			prisma.$queryRaw<Array<{ day: string; seconds: bigint | null; completed: bigint }>>`
+				SELECT to_char(date_trunc('day', "startedAt"), 'YYYY-MM-DD') AS day,
+					SUM(GREATEST("actualDuration", 0)) AS seconds,
+					COUNT(*) FILTER (WHERE "status" = 'COMPLETED') AS completed
+				FROM "focus_sessions"
+				WHERE "mode" = 'FOCUS' AND "status" IN ('COMPLETED', 'STOPPED', 'CANCELLED')
+					AND "startedAt" >= ${trendStart}
+				GROUP BY 1
+			`,
+			prisma.$queryRaw<Array<{ day: string; count: bigint }>>`
+				SELECT to_char(date_trunc('day', "createdAt"), 'YYYY-MM-DD') AS day, COUNT(*) AS count
+				FROM "users"
+				WHERE "createdAt" >= ${trendStart}
+				GROUP BY 1
+			`,
+			prisma.$queryRaw<Array<{ dau: bigint; wau: bigint; mau: bigint }>>`
+				WITH activity AS (
+					SELECT "userId" AS uid, "startedAt" AS at FROM "focus_sessions" WHERE "userId" IS NOT NULL AND "startedAt" >= ${thirtyDaysAgo}
+					UNION ALL
+					SELECT "id", "updatedAt" FROM "users" WHERE "updatedAt" >= ${thirtyDaysAgo}
+					UNION ALL
+					SELECT "userId", "lastActiveDate"::timestamp FROM "user_streaks" WHERE "lastActiveDate" >= ${thirtyDaysAgo}
+					UNION ALL
+					SELECT "userId", ${now}::timestamp FROM "live_timer_sessions" WHERE "userId" IS NOT NULL
+				)
+				SELECT
+					COUNT(DISTINCT uid) FILTER (WHERE at >= ${twentyFourHoursAgo}) AS dau,
+					COUNT(DISTINCT uid) FILTER (WHERE at >= ${sevenDaysAgo}) AS wau,
+					COUNT(DISTINCT uid) AS mau
+				FROM activity
+			`,
+			prisma.$queryRaw<Array<{ activated: bigint; focus_hours: number | null }>>`
+				SELECT
+					COUNT(*) FILTER (WHERE COALESCE(s.completed, 0) > 0 OR GREATEST(COALESCE(s.seconds, 0) / 3600.0, COALESCE(st."totalFocusHours", 0)) > 0) AS activated,
+					SUM(ROUND(GREATEST(COALESCE(s.seconds, 0) / 3600.0, COALESCE(st."totalFocusHours", 0))::numeric, 1))::float AS focus_hours
+				FROM "users" u
+				LEFT JOIN (
+					SELECT "userId",
+						SUM(GREATEST("actualDuration", 0)) AS seconds,
+						COUNT(*) FILTER (WHERE "status" = 'COMPLETED') AS completed
+					FROM "focus_sessions"
+					WHERE "mode" = 'FOCUS' AND "status" IN ('COMPLETED', 'STOPPED')
+					GROUP BY "userId"
+				) s ON s."userId" = u."id"
+				LEFT JOIN "user_streaks" st ON st."userId" = u."id"
+			`,
+			prisma.$queryRaw<
+				Array<{
+					with_settings: bigint;
+					suspend: bigint;
+					auto_breaks_off: bigint;
+					auto_focus: bigint;
+					acoustic: Record<string, number> | null;
+					themes: Record<string, number> | null;
+				}>
+			>`
+				SELECT
+					COUNT(*) AS with_settings,
+					COUNT(*) FILTER (WHERE "strictBlocking" = 'SUSPEND') AS suspend,
+					COUNT(*) FILTER (WHERE "autoStartBreaks" = false) AS auto_breaks_off,
+					COUNT(*) FILTER (WHERE "autoStartFocus" = true) AS auto_focus,
+					(SELECT jsonb_object_agg(k, c) FROM (SELECT LOWER("acousticPreset") AS k, COUNT(*) AS c FROM "user_settings" WHERE "userId" IS NOT NULL GROUP BY 1) a) AS acoustic,
+					(SELECT jsonb_object_agg(k, c) FROM (SELECT "theme"::text AS k, COUNT(*) AS c FROM "user_settings" WHERE "userId" IS NOT NULL GROUP BY 1) t) AS themes
+				FROM "user_settings"
+				WHERE "userId" IS NOT NULL
+			`,
+			prisma.$queryRaw<
+				Array<{ domain: string; users: bigint; active: bigint; deflections: bigint | null }>
+			>`
+				SELECT "url" AS domain,
+					COUNT(DISTINCT "userId") AS users,
+					COUNT(*) FILTER (WHERE "active") AS active,
+					SUM("deflections") AS deflections
+				FROM "blocked_websites"
+				GROUP BY "url"
+			`,
+			prisma.$queryRaw<Array<{ total: bigint; deflections: bigint | null; orphaned: bigint }>>`
+				SELECT COUNT(*) AS total, SUM("deflections") AS deflections,
+					COUNT(*) FILTER (WHERE "userId" IS NULL) AS orphaned
+				FROM "blocked_websites"
+			`,
+			prisma.deflectionEvent.count({ where: { attemptedAt: { gte: startOfToday } } }),
+			prisma.deflectionEvent.count(),
+			prisma.deflectionEvent.count({ where: { userId: null } }),
+			prisma.userPreference.groupBy({
+				by: ["value"],
+				where: { key: "visual_mode" },
+				_count: { _all: true },
 			}),
-			prisma.deflectionEvent
-				.count({
-					where: { attemptedAt: { gte: startOfToday } },
-				})
-				.catch(() => 0),
-			prisma.deflectionEvent.count().catch(() => 0),
-			prisma.deflectionEvent
-				.count({
-					where: { userId: null },
-				})
-				.catch(() => 0),
-			prisma.userShortcut
-				.findMany({
-					where: { actionType: "__visual_mode__" },
-					select: { keys: true },
-				})
-				.catch(() => []),
-			prisma.timerPreset
-				.groupBy({
-					by: ["userId"],
-				})
-				.catch(() => []),
+			prisma.$queryRaw<Array<{ count: bigint }>>`
+				SELECT COUNT(DISTINCT "userId") AS count FROM "timer_presets"
+			`,
+			prisma.userGamification.aggregate({ _sum: { totalShieldsRepelled: true } }),
+			prisma.focusSession.count(),
 		]);
 
-		// Separate active live sessions (RUNNING / PAUSED) from historical finished sessions
-		const rawActiveSessions = allSessions.filter(
-			(s) => s.status === "RUNNING" || s.status === "PAUSED"
-		);
-		const finishedSessions = allSessions.filter(
-			(s) =>
-				s.status === "COMPLETED" ||
-				s.status === "STOPPED" ||
-				s.status === "CANCELLED"
-		);
-
-		// Deduplicate active sessions per user or guest sessionCode
-		const activeByKeyMap = new Map<string, (typeof rawActiveSessions)[0]>();
-		for (const s of rawActiveSessions) {
-			const key = s.userId || s.sessionCode || s.id;
-			const existing = activeByKeyMap.get(key);
-			if (!existing || s.updatedAt > existing.updatedAt) {
-				activeByKeyMap.set(key, s);
-			}
-		}
-
-		const activeSessionsList = Array.from(activeByKeyMap.values()).map((s) => {
-			let computedRemaining = s.remainingDuration ?? s.plannedDuration;
-			if (s.status === "RUNNING" && s.endsAt) {
-				computedRemaining = Math.max(
-					0,
-					Math.ceil((s.endsAt.getTime() - nowMs) / 1000)
-				);
-			}
-
+		// ----- Live timers -----
+		const activeSessionsList = liveTimers.map((s) => {
 			const isGuest = !s.userId;
-			const hasAnchor = Boolean(
-				s.goal || s.intent || s.notes === "__HAS_ANCHOR__"
-			);
+			const remaining =
+				s.status === "RUNNING" && s.endsAt
+					? Math.max(0, Math.ceil((s.endsAt.getTime() - nowMs) / 1000))
+					: s.remainingDuration;
+			const plannedMins = Math.max(1, Math.round(s.plannedDuration / 60));
+			const protocol =
+				s.mode === "SHORT_BREAK"
+					? `Short Break (${plannedMins}m)`
+					: s.mode === "LONG_BREAK"
+						? `Long Break (${plannedMins}m)`
+						: `Deep Focus (${plannedMins}m)`;
 
 			return {
 				id: s.id,
-				sessionCode:
-					s.sessionCode || `#LIVE-${s.id.slice(-4).toUpperCase()}`,
+				sessionCode: s.guestCode || `#LIVE-${(s.userId || s.id).slice(-4).toUpperCase()}`,
 				userId: s.userId,
 				isGuest,
 				userName: isGuest
-					? `Local Guest (${(s.sessionCode || s.id).slice(-4)})`
+					? `Local Guest (${(s.guestCode || s.id).slice(-4)})`
 					: s.user?.name ||
-					  (s.user?.email ? s.user.email.split("@")[0] : "Signed-in User"),
+						(s.user?.email ? s.user.email.split("@")[0] : "Signed-in User"),
 				userEmail: isGuest ? null : s.user?.email || null,
 				userAvatar: isGuest ? null : s.user?.avatarUrl || null,
-				mode: s.mode, // FOCUS | SHORT_BREAK | LONG_BREAK
-				status: s.status, // RUNNING | PAUSED
-				protocol: s.protocol || "Deep Focus (25m)",
-				hasAnchor, // Privacy-redacted boolean instead of raw personal goal/intent strings
-				cycle: s.cycle || 1,
-				totalCycles: s.totalCycles || 4,
-				plannedDuration: s.plannedDuration || 1500,
-				remainingDuration: computedRemaining,
+				mode: s.mode,
+				status: s.status,
+				protocol,
+				hasAnchor: s.hasAnchor, // Privacy-redacted boolean instead of goal text
+				cycle: s.cycle,
+				totalCycles: s.totalCycles,
+				plannedDuration: s.plannedDuration,
+				remainingDuration: remaining,
 				endsAt: s.endsAt ? s.endsAt.toISOString() : null,
-				deflectionsCount: s.deflectionsCount || 0,
+				deflectionsCount: s.deflectionsCount,
 				startedAt: s.startedAt.toISOString(),
 				updatedAt: s.updatedAt.toISOString(),
 			};
 		});
 
-		const signedInActiveCount = activeSessionsList.filter(
-			(s) => !s.isGuest
-		).length;
-		const guestActiveCount = activeSessionsList.filter(
-			(s) => s.isGuest
-		).length;
-
-		const runningTimersCount = activeSessionsList.filter(
-			(s) => s.status === "RUNNING"
-		).length;
-		const pausedTimersCount = activeSessionsList.filter(
-			(s) => s.status === "PAUSED"
-		).length;
-
 		const modeBreakdown = {
 			focus: activeSessionsList.filter((s) => s.mode === "FOCUS").length,
-			shortBreak: activeSessionsList.filter((s) => s.mode === "SHORT_BREAK")
-				.length,
-			longBreak: activeSessionsList.filter((s) => s.mode === "LONG_BREAK")
-				.length,
+			shortBreak: activeSessionsList.filter((s) => s.mode === "SHORT_BREAK").length,
+			longBreak: activeSessionsList.filter((s) => s.mode === "LONG_BREAK").length,
 		};
 
-		// Per-user session aggregates
-		const userSessionStats = new Map<
+		// ----- User directory (one page) -----
+		const directoryIds = directoryUsers.map((u) => u.id);
+		const [perUserFocus, perUserDeflections] = directoryIds.length
+			? await Promise.all([
+					prisma.focusSession.groupBy({
+						by: ["userId", "status"],
+						where: {
+							userId: { in: directoryIds },
+							mode: "FOCUS",
+							status: { in: ["COMPLETED", "STOPPED", "CANCELLED"] },
+						},
+						_count: { _all: true },
+						_sum: { actualDuration: true },
+						_max: { startedAt: true },
+					}),
+					prisma.focusSession.groupBy({
+						by: ["userId"],
+						where: {
+							userId: { in: directoryIds },
+							status: { in: ["COMPLETED", "STOPPED", "CANCELLED"] },
+						},
+						_sum: { deflectionsCount: true },
+						_max: { startedAt: true },
+					}),
+				])
+			: [[], []];
+
+		const userStats = new Map<
 			string,
-			{
-				completedCount: number;
-				stoppedCount: number;
-				totalSeconds: number;
-				lastSessionAt: Date | null;
-				deflectionsInSessions: number;
-			}
+			{ completed: number; stopped: number; seconds: number; lastSessionAt: Date | null; deflections: number }
 		>();
-
-		let totalFocusSecondsFromSessions = 0;
-		let focusSecondsToday = 0;
-		let focusSecondsThisWeek = 0;
-		let completedSessionsCount = 0;
-		let stoppedSessionsCount = 0;
-		let sessionDeflectionsSum = 0;
-		let sessionsWithAnchorCount = 0;
-		let orphanedFinishedSessionsCount = 0;
-
-		const protocolCounts = new Map<string, number>();
-		const hourlyCounts = new Array(24).fill(0);
-
-		const dauUserIds = new Set<string>();
-		const wauUserIds = new Set<string>();
-		const mauUserIds = new Set<string>();
-
-		for (const s of finishedSessions) {
-			if (!s.userId) {
-				orphanedFinishedSessionsCount++;
+		const statsFor = (id: string) => {
+			let cur = userStats.get(id);
+			if (!cur) {
+				cur = { completed: 0, stopped: 0, seconds: 0, lastSessionAt: null, deflections: 0 };
+				userStats.set(id, cur);
 			}
-
-			const dur = Math.max(0, s.actualDuration || 0);
-			const isFocus = s.mode === "FOCUS";
-			const isCompleted = s.status === "COMPLETED";
-
-			if (isFocus) {
-				totalFocusSecondsFromSessions += dur;
-				if (s.startedAt >= startOfToday) {
-					focusSecondsToday += dur;
-				}
-				if (s.startedAt >= sevenDaysAgo) {
-					focusSecondsThisWeek += dur;
-				}
-				if (isCompleted) {
-					completedSessionsCount++;
-				} else {
-					stoppedSessionsCount++;
-				}
-
-				if (s.goal || s.intent) {
-					sessionsWithAnchorCount++;
-				}
-
-				const proto = (s.protocol || "Deep Focus (25m)").trim();
-				protocolCounts.set(proto, (protocolCounts.get(proto) || 0) + 1);
-
-				const startHour = s.startedAt.getHours();
-				hourlyCounts[startHour] = (hourlyCounts[startHour] || 0) + 1;
-			}
-
-			sessionDeflectionsSum += s.deflectionsCount || 0;
-
-			if (s.userId) {
-				if (s.startedAt >= twentyFourHoursAgo) dauUserIds.add(s.userId);
-				if (s.startedAt >= sevenDaysAgo) wauUserIds.add(s.userId);
-				if (s.startedAt >= thirtyDaysAgo) mauUserIds.add(s.userId);
-
-				const cur = userSessionStats.get(s.userId) || {
-					completedCount: 0,
-					stoppedCount: 0,
-					totalSeconds: 0,
-					lastSessionAt: null,
-					deflectionsInSessions: 0,
-				};
-
-				if (isFocus) {
-					cur.totalSeconds += dur;
-					if (isCompleted) cur.completedCount++;
-					else cur.stoppedCount++;
-				}
-				cur.deflectionsInSessions += s.deflectionsCount || 0;
-				if (!cur.lastSessionAt || s.startedAt > cur.lastSessionAt) {
-					cur.lastSessionAt = s.startedAt;
-				}
-				userSessionStats.set(s.userId, cur);
-			}
+			return cur;
+		};
+		for (const row of perUserFocus) {
+			if (!row.userId) continue;
+			const cur = statsFor(row.userId);
+			if (row.status === "COMPLETED") cur.completed += row._count._all;
+			else cur.stopped += row._count._all;
+			cur.seconds += Math.max(0, row._sum.actualDuration ?? 0);
+		}
+		for (const row of perUserDeflections) {
+			if (!row.userId) continue;
+			const cur = statsFor(row.userId);
+			cur.deflections += row._sum.deflectionsCount ?? 0;
+			const last = row._max.startedAt;
+			if (last && (!cur.lastSessionAt || last > cur.lastSessionAt)) cur.lastSessionAt = last;
 		}
 
-		for (const active of activeSessionsList) {
-			if (active.userId) {
-				dauUserIds.add(active.userId);
-				wauUserIds.add(active.userId);
-				mauUserIds.add(active.userId);
-			}
-		}
-
-		// Privacy-safe feature & sensory adoption counters
-		let strictModeUsers = 0;
-		let suspendModeUsers = 0;
-		let autoStartBreaksUsers = 0;
-		let autoStartFocusUsers = 0;
-		let activatedUsers = 0;
-		let totalFocusHoursAllUsers = 0;
-		let totalShieldsFromGamification = 0;
-
-		const acousticCounts = new Map<string, number>();
-		const themeCounts = new Map<string, number>();
-
-		const userDirectory = users.map((u) => {
-			const uStats = userSessionStats.get(u.id);
-			const activeTimer = activeByKeyMap.get(u.id);
-
-			const sessionFocusHours = uStats ? uStats.totalSeconds / 3600 : 0;
-			const streakFocusHours = u.streak?.totalFocusHours ?? 0;
+		const userDirectory = directoryUsers.map((u) => {
+			const stats = userStats.get(u.id);
 			const resolvedFocusHours = Number(
-				Math.max(sessionFocusHours, streakFocusHours).toFixed(1)
+				Math.max((stats?.seconds ?? 0) / 3600, u.streak?.totalFocusHours ?? 0).toFixed(1)
 			);
-			totalFocusHoursAllUsers += resolvedFocusHours;
-
-			const completedCount = uStats?.completedCount ?? 0;
-			const stoppedCount = uStats?.stoppedCount ?? 0;
-			if (completedCount > 0 || resolvedFocusHours > 0) {
-				activatedUsers++;
-			}
-
-			if (u.settings?.strictBlocking === "SUSPEND") {
-				suspendModeUsers++;
-			} else {
-				strictModeUsers++;
-			}
-
-			if (u.settings?.autoStartBreaks !== false) {
-				autoStartBreaksUsers++;
-			}
-			if (u.settings?.autoStartFocus === true) {
-				autoStartFocusUsers++;
-			}
-
-			const presetSound = (u.settings?.acousticPreset || "rain").toLowerCase();
-			acousticCounts.set(presetSound, (acousticCounts.get(presetSound) || 0) + 1);
-
-			const prefTheme = u.settings?.theme || "SYSTEM";
-			themeCounts.set(prefTheme, (themeCounts.get(prefTheme) || 0) + 1);
-
-			totalShieldsFromGamification +=
-				u.gamification?.totalShieldsRepelled ?? 0;
 
 			const candidateDates: number[] = [u.updatedAt.getTime()];
-			if (uStats?.lastSessionAt)
-				candidateDates.push(uStats.lastSessionAt.getTime());
-			if (u.streak?.lastActiveDate)
-				candidateDates.push(u.streak.lastActiveDate.getTime());
-			if (activeTimer) candidateDates.push(activeTimer.updatedAt.getTime());
-			const lastActiveMs = Math.max(...candidateDates);
-			const lastActiveDate = new Date(lastActiveMs);
+			if (stats?.lastSessionAt) candidateDates.push(stats.lastSessionAt.getTime());
+			if (u.streak?.lastActiveDate) candidateDates.push(u.streak.lastActiveDate.getTime());
+			if (u.liveTimer) candidateDates.push(u.liveTimer.updatedAt.getTime());
+			const lastActiveDate = new Date(Math.max(...candidateDates));
 
-			if (lastActiveDate >= twentyFourHoursAgo) dauUserIds.add(u.id);
-			if (lastActiveDate >= sevenDaysAgo) wauUserIds.add(u.id);
-			if (lastActiveDate >= thirtyDaysAgo) mauUserIds.add(u.id);
-
-			let formattedActiveTimer = null;
-			if (activeTimer) {
-				let rem =
-					activeTimer.remainingDuration ?? activeTimer.plannedDuration;
-				if (activeTimer.status === "RUNNING" && activeTimer.endsAt) {
-					rem = Math.max(
-						0,
-						Math.ceil((activeTimer.endsAt.getTime() - nowMs) / 1000)
-					);
-				}
-				formattedActiveTimer = {
-					id: activeTimer.id,
-					mode: activeTimer.mode,
-					status: activeTimer.status,
-					protocol: activeTimer.protocol || "Deep Focus (25m)",
-					remainingDuration: rem,
-					plannedDuration: activeTimer.plannedDuration || 1500,
-					endsAt: activeTimer.endsAt
-						? activeTimer.endsAt.toISOString()
-						: null,
-					cycle: activeTimer.cycle || 1,
-					totalCycles: activeTimer.totalCycles || 4,
-				};
-			}
+			const timer = u.liveTimer;
+			const activeTimer = timer
+				? {
+						id: timer.id,
+						mode: timer.mode,
+						status: timer.status,
+						protocol: `${timer.mode === "FOCUS" ? "Deep Focus" : timer.mode === "SHORT_BREAK" ? "Short Break" : "Long Break"} (${Math.max(1, Math.round(timer.plannedDuration / 60))}m)`,
+						remainingDuration:
+							timer.status === "RUNNING" && timer.endsAt
+								? Math.max(0, Math.ceil((timer.endsAt.getTime() - nowMs) / 1000))
+								: timer.remainingDuration,
+						plannedDuration: timer.plannedDuration,
+						endsAt: timer.endsAt ? timer.endsAt.toISOString() : null,
+						cycle: timer.cycle,
+						totalCycles: timer.totalCycles,
+					}
+				: null;
 
 			return {
 				id: u.id,
-				name:
-					u.name ||
-					(u.email ? u.email.split("@")[0] : "Anonymous User"),
+				name: u.name || (u.email ? u.email.split("@")[0] : "Anonymous User"),
 				email: u.email,
+				emailVerified: Boolean(u.emailVerified),
 				avatarUrl: u.avatarUrl,
-				isSuperAdmin: isSuperAdminEmail(u.email),
+				isSuperAdmin: isSuperAdminEmail(u.email) && Boolean(u.emailVerified),
 				createdAt: u.createdAt.toISOString(),
 				lastActiveAt: lastActiveDate.toISOString(),
 				currentStreak: u.streak?.currentStreak ?? 0,
@@ -419,53 +394,81 @@ export async function GET() {
 				totalFocusHours: resolvedFocusHours,
 				level: u.gamification?.level ?? 1,
 				totalXp: u.gamification?.totalXp ?? 0,
-				totalShieldsRepelled: Math.max(
-					u.gamification?.totalShieldsRepelled ?? 0,
-					uStats?.deflectionsInSessions ?? 0
-				),
+				totalShieldsRepelled: Math.max(u.gamification?.totalShieldsRepelled ?? 0, stats?.deflections ?? 0),
 				achievementsCount: u._count.achievements,
 				blockedSitesCount: u._count.blockedWebsites,
-				completedSessionsCount: completedCount,
-				stoppedSessionsCount: stoppedCount,
+				completedSessionsCount: stats?.completed ?? 0,
+				stoppedSessionsCount: stats?.stopped ?? 0,
 				strictBlocking: u.settings?.strictBlocking ?? "STRICT",
 				acousticPreset: u.settings?.acousticPreset ?? "rain",
 				theme: u.settings?.theme ?? "SYSTEM",
-				activeTimer: formattedActiveTimer,
+				activeTimer,
 			};
 		});
 
-		// k-Anonymized Global Blocked Domains Aggregation
-		const domainAggMap = new Map<
-			string,
-			{
-				domain: string;
-				userIds: Set<string>;
-				activeCount: number;
-				totalDeflections: number;
-			}
-		>();
+		// ----- Focus totals -----
+		const totals = focusTotals[0];
+		const completedSessionsCount = num(totals?.completed);
+		const stoppedSessionsCount = num(totals?.stopped);
+		const totalFinishedFocusSessions = completedSessionsCount + stoppedSessionsCount;
+		const completionRate =
+			totalFinishedFocusSessions > 0 ? pct(completedSessionsCount, totalFinishedFocusSessions) : 100;
 
-		let blocklistDeflectionsSum = 0;
-		let orphanedBlockedSitesCount = 0;
-		for (const bw of blockedWebsites) {
-			if (!bw.userId) orphanedBlockedSitesCount++;
-			const cleanDomain = bw.url.toLowerCase().trim();
-			if (!cleanDomain) continue;
-			const cur = domainAggMap.get(cleanDomain) || {
-				domain: cleanDomain,
-				userIds: new Set<string>(),
-				activeCount: 0,
-				totalDeflections: 0,
-			};
-			if (bw.userId) cur.userIds.add(bw.userId);
-			if (bw.active) cur.activeCount += 1;
-			cur.totalDeflections += bw.deflections || 0;
-			blocklistDeflectionsSum += bw.deflections || 0;
-			domainAggMap.set(cleanDomain, cur);
+		const activation = activationRows[0];
+		const activatedUsers = num(activation?.activated);
+		const resolvedTotalFocusHours = Number(
+			Math.max(num(totals?.total_seconds) / 3600, num(activation?.focus_hours)).toFixed(1)
+		);
+
+		// ----- Settings adoption (users without a settings row use the defaults) -----
+		const settings = settingsAgg[0];
+		const withoutSettings = Math.max(0, totalUsers - num(settings?.with_settings));
+		const suspendModeUsers = num(settings?.suspend);
+		const strictModeUsers = totalUsers - suspendModeUsers;
+		const autoStartBreaksUsers = totalUsers - num(settings?.auto_breaks_off);
+		const autoStartFocusUsers = num(settings?.auto_focus);
+
+		const acousticCounts = new Map<string, number>(
+			Object.entries(settings?.acoustic ?? {}).map(([k, v]) => [k, num(v)])
+		);
+		if (withoutSettings > 0) acousticCounts.set("rain", (acousticCounts.get("rain") ?? 0) + withoutSettings);
+		const themeCounts = new Map<string, number>(
+			Object.entries(settings?.themes ?? {}).map(([k, v]) => [k, num(v)])
+		);
+		if (withoutSettings > 0) themeCounts.set("SYSTEM", (themeCounts.get("SYSTEM") ?? 0) + withoutSettings);
+
+		const safeUserDenom = Math.max(1, totalUsers);
+		const acousticBreakdown = Array.from(acousticCounts.entries())
+			.map(([preset, count]) => ({
+				preset: preset.charAt(0).toUpperCase() + preset.slice(1),
+				count,
+				sharePercent: pct(count, safeUserDenom),
+			}))
+			.sort((a, b) => b.count - a.count);
+		const themeBreakdown = Array.from(themeCounts.entries())
+			.map(([theme, count]) => ({ theme, count, sharePercent: pct(count, safeUserDenom) }))
+			.sort((a, b) => b.count - a.count);
+
+		const visualCounts = new Map<string, number>();
+		for (const row of visualModeRows) {
+			const modeVal = (row.value || "timer").toLowerCase();
+			const label =
+				modeVal === "timer" || modeVal === "classic"
+					? "Classic Arc Timer"
+					: modeVal === "garden"
+						? "Blooming Zen Garden"
+						: "Seasonal / Auto Theme";
+			visualCounts.set(label, (visualCounts.get(label) || 0) + row._count._all);
 		}
+		if (visualCounts.size === 0 && totalUsers > 0) {
+			visualCounts.set("Classic Arc Timer", totalUsers);
+		}
+		const visualizerDenom = Math.max(1, Array.from(visualCounts.values()).reduce((a, b) => a + b, 0));
+		const visualizerBreakdown = Array.from(visualCounts.entries())
+			.map(([visualizer, count]) => ({ visualizer, count, sharePercent: pct(count, visualizerDenom) }))
+			.sort((a, b) => b.count - a.count);
 
-		// Apply k-anonymity: only show domains blocked by >= 2 users OR in CURATED_PUBLIC_DOMAINS.
-		// Group single-user custom domains under a redacted summary row.
+		// ----- k-anonymized blocked domains -----
 		const publicDomainsList: Array<{
 			domain: string;
 			usersCount: number;
@@ -473,34 +476,30 @@ export async function GET() {
 			totalDeflections: number;
 			isRedactedSummary?: boolean;
 		}> = [];
-
 		let privateCustomDomainsCount = 0;
 		let privateCustomActiveCount = 0;
 		let privateCustomDeflections = 0;
-
-		for (const item of domainAggMap.values()) {
-			const usersCount = Math.max(1, item.userIds.size);
-			if (usersCount >= 2 || CURATED_PUBLIC_DOMAINS.has(item.domain)) {
-				publicDomainsList.push({
-					domain: item.domain,
-					usersCount,
-					activeCount: item.activeCount,
-					totalDeflections: item.totalDeflections,
-				});
+		for (const row of domainRows) {
+			const usersCount = Math.max(1, num(row.users));
+			const item = {
+				domain: row.domain,
+				usersCount,
+				activeCount: num(row.active),
+				totalDeflections: num(row.deflections),
+			};
+			if (usersCount >= 2 || CURATED_PUBLIC_DOMAINS.has(row.domain)) {
+				publicDomainsList.push(item);
 			} else {
 				privateCustomDomainsCount += 1;
 				privateCustomActiveCount += item.activeCount;
 				privateCustomDeflections += item.totalDeflections;
 			}
 		}
-
-		publicDomainsList.sort((a, b) => {
-			if (b.totalDeflections !== a.totalDeflections) {
-				return b.totalDeflections - a.totalDeflections;
-			}
-			return b.usersCount - a.usersCount;
-		});
-
+		publicDomainsList.sort((a, b) =>
+			b.totalDeflections !== a.totalDeflections
+				? b.totalDeflections - a.totalDeflections
+				: b.usersCount - a.usersCount
+		);
 		const topBlockedDomains = publicDomainsList.slice(0, 10);
 		if (privateCustomDomainsCount > 0) {
 			topBlockedDomains.push({
@@ -512,185 +511,56 @@ export async function GET() {
 			});
 		}
 
+		const blockTotals = blocklistTotals[0];
 		const totalDeflectionsAllTime = Math.max(
-			blocklistDeflectionsSum,
-			sessionDeflectionsSum,
-			totalShieldsFromGamification,
+			num(blockTotals?.deflections),
+			num(totals?.all_deflections),
+			shieldsAgg._sum.totalShieldsRepelled ?? 0,
 			totalDeflectionEvents
 		);
 
-		// Popular protocols breakdown
-		const totalProtocolSessions = Math.max(
-			1,
-			completedSessionsCount + stoppedSessionsCount
-		);
-		const popularProtocols = Array.from(protocolCounts.entries())
-			.map(([protocol, count]) => ({
-				protocol,
-				count,
-				sharePercent: Number(
-					((count / totalProtocolSessions) * 100).toFixed(1)
-				),
-			}))
-			.sort((a, b) => b.count - a.count)
-			.slice(0, 6);
+		// ----- Protocols, hourly distribution, trend -----
+		const totalProtocolSessions = Math.max(1, totalFinishedFocusSessions);
+		const popularProtocols = protocolRows.map((row) => ({
+			protocol: row.protocol,
+			count: num(row.count),
+			sharePercent: pct(num(row.count), totalProtocolSessions),
+		}));
 
-		// 14-day daily trend (signups, focus hours, completed sessions)
-		const dailyTrend: Array<{
-			dateStr: string;
-			label: string;
-			newSignups: number;
-			focusHours: number;
-			completedSessions: number;
-		}> = [];
+		const hourlyCounts = new Array(24).fill(0);
+		for (const row of hourlyRows) hourlyCounts[row.hour] = num(row.count);
 
-		for (let i = 13; i >= 0; i--) {
-			const d = new Date(
-				now.getFullYear(),
-				now.getMonth(),
-				now.getDate() - i
-			);
-			const nextD = new Date(
-				now.getFullYear(),
-				now.getMonth(),
-				now.getDate() - i + 1
-			);
-			const dateStr = `${d.getFullYear()}-${String(
-				d.getMonth() + 1
-			).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-			const label = d.toLocaleDateString("en-US", {
-				month: "short",
-				day: "numeric",
-			});
-
-			const newSignups = users.filter(
-				(u) => u.createdAt >= d && u.createdAt < nextD
-			).length;
-
-			let daySeconds = 0;
-			let dayCompleted = 0;
-			for (const s of finishedSessions) {
-				if (
-					s.mode === "FOCUS" &&
-					s.startedAt >= d &&
-					s.startedAt < nextD
-				) {
-					daySeconds += Math.max(0, s.actualDuration || 0);
-					if (s.status === "COMPLETED") dayCompleted++;
-				}
-			}
-
-			dailyTrend.push({
+		const trendByDay = new Map(trendRows.map((r) => [r.day, r]));
+		const signupsByDay = new Map(signupRows.map((r) => [r.day, num(r.count)]));
+		const dailyTrend = Array.from({ length: 14 }, (_, idx) => {
+			const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (13 - idx));
+			const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+			const day = trendByDay.get(dateStr);
+			return {
 				dateStr,
-				label,
-				newSignups,
-				focusHours: Number((daySeconds / 3600).toFixed(1)),
-				completedSessions: dayCompleted,
-			});
-		}
+				label: d.toLocaleDateString("en-US", { month: "short", day: "numeric" }),
+				newSignups: signupsByDay.get(dateStr) ?? 0,
+				focusHours: Number((num(day?.seconds) / 3600).toFixed(1)),
+				completedSessions: num(day?.completed),
+			};
+		});
 
-		// Peak 3-hour window across the platform
 		let bestStartHour = 9;
 		let bestWindowSessions = 0;
 		for (let h = 0; h < 24; h++) {
-			const sum =
-				hourlyCounts[h] +
-				hourlyCounts[(h + 1) % 24] +
-				hourlyCounts[(h + 2) % 24];
+			const sum = hourlyCounts[h] + hourlyCounts[(h + 1) % 24] + hourlyCounts[(h + 2) % 24];
 			if (sum > bestWindowSessions) {
 				bestWindowSessions = sum;
 				bestStartHour = h;
 			}
 		}
-
 		const formatHourLabel = (h: number) => {
 			const ampm = h >= 12 ? "PM" : "AM";
 			const h12 = h % 12 === 0 ? 12 : h % 12;
 			return `${h12}:00 ${ampm}`;
 		};
 
-		const totalUsers = users.length;
-		const safeUserDenom = Math.max(1, totalUsers);
-		const newUsersToday = users.filter(
-			(u) => u.createdAt >= startOfToday
-		).length;
-		const newUsersThisWeek = users.filter(
-			(u) => u.createdAt >= sevenDaysAgo
-		).length;
-		const newUsersThisMonth = users.filter(
-			(u) => u.createdAt >= thirtyDaysAgo
-		).length;
-
-		const totalFinishedFocusSessions =
-			completedSessionsCount + stoppedSessionsCount;
-		const completionRate =
-			totalFinishedFocusSessions > 0
-				? Number(
-						(
-							(completedSessionsCount /
-								totalFinishedFocusSessions) *
-							100
-						).toFixed(1)
-				  )
-				: 100;
-
-		const resolvedTotalFocusHours = Number(
-			Math.max(
-				totalFocusSecondsFromSessions / 3600,
-				totalFocusHoursAllUsers
-			).toFixed(1)
-		);
-
-		// Visualizer breakdown from UserShortcut("__visual_mode__")
-		const visualCounts = new Map<string, number>();
-		for (const vm of visualModeShortcuts) {
-			const modeVal = (vm.keys?.[0] || "timer").toLowerCase();
-			const label =
-				modeVal === "timer" || modeVal === "classic"
-					? "Classic Arc Timer"
-					: modeVal === "garden"
-					? "Blooming Zen Garden"
-					: "Seasonal / Auto Theme";
-			visualCounts.set(label, (visualCounts.get(label) || 0) + 1);
-		}
-		if (visualCounts.size === 0 && totalUsers > 0) {
-			visualCounts.set("Classic Arc Timer", totalUsers);
-		}
-
-		const acousticBreakdown = Array.from(acousticCounts.entries())
-			.map(([preset, count]) => ({
-				preset: preset.charAt(0).toUpperCase() + preset.slice(1),
-				count,
-				sharePercent: Number(((count / safeUserDenom) * 100).toFixed(1)),
-			}))
-			.sort((a, b) => b.count - a.count);
-
-		const themeBreakdown = Array.from(themeCounts.entries())
-			.map(([theme, count]) => ({
-				theme,
-				count,
-				sharePercent: Number(((count / safeUserDenom) * 100).toFixed(1)),
-			}))
-			.sort((a, b) => b.count - a.count);
-
-		const visualizerDenom = Math.max(
-			1,
-			Array.from(visualCounts.values()).reduce((a, b) => a + b, 0)
-		);
-		const visualizerBreakdown = Array.from(visualCounts.entries())
-			.map(([visualizer, count]) => ({
-				visualizer,
-				count,
-				sharePercent: Number(
-					((count / visualizerDenom) * 100).toFixed(1)
-				),
-			}))
-			.sort((a, b) => b.count - a.count);
-
-		const orphanedTotal =
-			orphanedFinishedSessionsCount +
-			orphanedDeflectionsCount +
-			orphanedBlockedSitesCount;
+		const activity = activeUserRows[0];
 
 		return NextResponse.json({
 			success: true,
@@ -703,73 +573,53 @@ export async function GET() {
 			overview: {
 				totalUsers,
 				activeTimerUsers: activeSessionsList.length,
-				signedInActiveCount,
-				guestActiveCount,
-				runningTimersCount,
-				pausedTimersCount,
+				signedInActiveCount: activeSessionsList.filter((s) => !s.isGuest).length,
+				guestActiveCount: activeSessionsList.filter((s) => s.isGuest).length,
+				runningTimersCount: activeSessionsList.filter((s) => s.status === "RUNNING").length,
+				pausedTimersCount: activeSessionsList.filter((s) => s.status === "PAUSED").length,
 				modeBreakdown,
 				newUsersToday,
 				newUsersThisWeek,
 				newUsersThisMonth,
-				dau: dauUserIds.size,
-				wau: wauUserIds.size,
-				mau: mauUserIds.size,
+				dau: num(activity?.dau),
+				wau: num(activity?.wau),
+				mau: num(activity?.mau),
 				activatedUsers,
-				activationRate:
-					totalUsers > 0
-						? Number(
-								((activatedUsers / totalUsers) * 100).toFixed(1)
-						  )
-						: 0,
+				activationRate: pct(activatedUsers, totalUsers),
 				totalFocusHoursAllTime: resolvedTotalFocusHours,
-				focusHoursToday: Number((focusSecondsToday / 3600).toFixed(1)),
-				focusHoursThisWeek: Number(
-					(focusSecondsThisWeek / 3600).toFixed(1)
-				),
+				focusHoursToday: Number((num(totals?.today_seconds) / 3600).toFixed(1)),
+				focusHoursThisWeek: Number((num(totals?.week_seconds) / 3600).toFixed(1)),
 				completedSessionsCount,
 				stoppedSessionsCount,
 				totalFinishedFocusSessions,
 				completionRate,
 				totalDeflectionsAllTime,
 				deflectionsToday: deflectionEventsToday,
-				totalBlockedRules: blockedWebsites.length,
+				totalBlockedRules: num(blockTotals?.total),
 				strictModeUsers,
 				suspendModeUsers,
 				peakWindowLabel:
 					bestWindowSessions > 0
-						? `${formatHourLabel(bestStartHour)} – ${formatHourLabel(
-								(bestStartHour + 3) % 24
-						  )}`
+						? `${formatHourLabel(bestStartHour)} – ${formatHourLabel((bestStartHour + 3) % 24)} UTC`
 						: "No sessions yet",
 			},
 			privacySafeAdoption: {
 				acousticBreakdown,
 				themeBreakdown,
 				visualizerBreakdown,
-				autoStartBreaksPct: Number(
-					((autoStartBreaksUsers / safeUserDenom) * 100).toFixed(1)
-				),
-				autoStartFocusPct: Number(
-					((autoStartFocusUsers / safeUserDenom) * 100).toFixed(1)
-				),
-				customPresetsUsersCount: customPresetUserGroups.length,
+				autoStartBreaksPct: pct(autoStartBreaksUsers, safeUserDenom),
+				autoStartFocusPct: pct(autoStartFocusUsers, safeUserDenom),
+				customPresetsUsersCount: num(customPresetUsers[0]?.count),
 				anchorAdoptionPct:
-					totalFinishedFocusSessions > 0
-						? Number(
-								(
-									(sessionsWithAnchorCount /
-										totalFinishedFocusSessions) *
-									100
-								).toFixed(1)
-						  )
-						: 0,
+					totalFinishedFocusSessions > 0 ? pct(num(totals?.with_anchor), totalFinishedFocusSessions) : 0,
 				privateCustomDomainsRedacted: privateCustomDomainsCount,
 			},
 			storageHygiene: {
-				sessionsRows: allSessions.length,
+				sessionsRows,
 				deflectionRows: totalDeflectionEvents,
-				blockedWebsiteRows: blockedWebsites.length,
-				orphanedRecordsCount: orphanedTotal,
+				blockedWebsiteRows: num(blockTotals?.total),
+				orphanedRecordsCount:
+					num(totals?.orphaned) + orphanedDeflectionsCount + num(blockTotals?.orphaned),
 			},
 			activeSessions: activeSessionsList,
 			dailyTrend,
@@ -781,6 +631,8 @@ export async function GET() {
 			popularProtocols,
 			topBlockedDomains,
 			users: userDirectory,
+			usersTotal: matchingUsersCount,
+			usersLimit: USER_DIRECTORY_LIMIT,
 		});
 	} catch (error) {
 		console.error("Failed to load superadmin overview:", error);
@@ -803,34 +655,15 @@ export async function POST(req: NextRequest) {
 
 		const body = await req.json().catch(() => ({}));
 		if (body?.action === "prune_orphaned") {
-			const twoMinsAgo = new Date(Date.now() - 2 * 60 * 1000);
-			const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-
+			const sweptLiveTimers = await sweepStaleLiveTimers(true);
+			const prunedAuthSessions = await pruneAuthSessions();
+			await prisma.emailVerificationToken.deleteMany({
+				where: { expiresAt: { lt: new Date() } },
+			});
 			const [deletedSessions, deletedDeflections, deletedWebsites] =
 				await prisma.$transaction([
 					prisma.focusSession.deleteMany({
-						where: {
-							OR: [
-								{
-									userId: null,
-									status: {
-										in: [
-											"COMPLETED",
-											"STOPPED",
-											"CANCELLED",
-										],
-									},
-								},
-								{
-									status: "RUNNING",
-									endsAt: { lt: twoMinsAgo },
-								},
-								{
-									status: "PAUSED",
-									updatedAt: { lt: oneHourAgo },
-								},
-							],
-						},
+						where: { userId: null },
 					}),
 					prisma.deflectionEvent.deleteMany({
 						where: { userId: null },
@@ -843,6 +676,8 @@ export async function POST(req: NextRequest) {
 			return NextResponse.json({
 				success: true,
 				prunedCount:
+					sweptLiveTimers +
+					prunedAuthSessions +
 					deletedSessions.count +
 					deletedDeflections.count +
 					deletedWebsites.count,

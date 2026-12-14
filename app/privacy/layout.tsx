@@ -27,7 +27,7 @@ const PRIVACY_FAQS = [
   {
     question: "Does Do Not Disturb use cookies?",
     answer:
-      "Only one, and only if you sign in to Cloud Sync: a secure, HTTP-only session cookie that keeps you logged in for up to 30 days. There are no analytics, advertising, or third-party tracking cookies. Guests get no cookies at all.",
+      "Only functional ones. If you sign in to Cloud Sync, secure HTTP-only session cookies keep you logged in for up to 30 days, plus short-lived (10 minute) security cookies during Google sign-in. If you connect Spotify, an encrypted HTTP-only cookie holds your Spotify connection for up to 60 days. There are no analytics, advertising, or third-party tracking cookies. Guests who don't connect Spotify get no cookies at all.",
   },
   {
     question: "Does the soothing sound player stream audio over the internet?",
