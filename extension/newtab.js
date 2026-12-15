@@ -787,8 +787,74 @@ document.addEventListener("DOMContentLoaded", () => {
     return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
   }
 
+  // Web Store installs always link to the live platform. Only unpacked (dev)
+  // installs may follow a locally registered origin such as localhost.
+  const IS_STORE_INSTALL = (() => {
+    try {
+      return Boolean(chrome.runtime.getManifest().update_url);
+    } catch {
+      return true;
+    }
+  })();
+  const DEV_HOSTS = ["localhost", "127.0.0.1"];
+  const APP_DOMAINS = ["donotdistrb.com"];
+
+  function resolveAppOrigin(origin) {
+    if (IS_STORE_INSTALL || !origin) return DEFAULT_ORIGIN;
+    try {
+      const parsed = new URL(origin);
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol === "http:" && DEV_HOSTS.includes(host)) return parsed.origin;
+      if (
+        parsed.protocol === "https:" &&
+        APP_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))
+      ) {
+        return parsed.origin;
+      }
+    } catch {}
+    return DEFAULT_ORIGIN;
+  }
+
+  // Load a platform URL in this very tab via the tabs API, so the browser
+  // never hands the click off to another (previously active) tab.
+  function navigateThisTab(url) {
+    try {
+      if (chrome.tabs && chrome.tabs.getCurrent && chrome.tabs.update) {
+        chrome.tabs.getCurrent((tab) => {
+          if (chrome.runtime.lastError || !tab || typeof tab.id !== "number") {
+            window.location.assign(url);
+            return;
+          }
+          chrome.tabs.update(tab.id, { url }, () => {
+            if (chrome.runtime.lastError) window.location.assign(url);
+          });
+        });
+        return;
+      }
+    } catch {}
+    window.location.assign(url);
+  }
+
+  // Intercept plain left-clicks on platform links; leave ctrl/cmd/shift/middle
+  // clicks alone so "open in new tab/window" keeps working.
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const link = e.target.closest && e.target.closest("a[href]");
+    if (!link || (link.target && link.target !== "_self")) return;
+    let url;
+    try {
+      url = new URL(link.href);
+    } catch {
+      return;
+    }
+    if (url.origin !== appOrigin) return;
+    e.preventDefault();
+    navigateThisTab(url.href);
+  });
+
   function applyAppOrigin(origin) {
-    const base = origin || DEFAULT_ORIGIN;
+    const base = resolveAppOrigin(origin);
     appOrigin = base;
     brandLink.href = base;
     sessionPill.href = base;
@@ -1206,7 +1272,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   async function triggerCloudSync() {
     if (!platformSync?.user) {
-      window.location.href = `${appOrigin}/?sync=1`;
+      navigateThisTab(`${appOrigin}/?sync=1`);
       return;
     }
 
@@ -1239,12 +1305,12 @@ document.addEventListener("DOMContentLoaded", () => {
         }
         if (syncIconBtn) syncIconBtn.title = "Synced • Click to sync now";
       } else if (res.status === 401) {
-        window.location.href = `${appOrigin}/?sync=1`;
+        navigateThisTab(`${appOrigin}/?sync=1`);
       } else if (syncIconBtn) {
         syncIconBtn.title = "Sync failed • Click to retry";
       }
     } catch {
-      window.location.href = `${appOrigin}/?sync=1`;
+      navigateThisTab(`${appOrigin}/?sync=1`);
     } finally {
       if (syncIconBtn) syncIconBtn.classList.remove("syncing");
     }
@@ -1604,27 +1670,27 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       case "navFocus":
         e.preventDefault();
-        window.location.href = appOrigin;
+        navigateThisTab(appOrigin);
         return;
       case "navBlocklist":
         e.preventDefault();
-        window.location.href = `${appOrigin}/blocklist`;
+        navigateThisTab(`${appOrigin}/blocklist`);
         return;
       case "navStats":
         e.preventDefault();
-        window.location.href = `${appOrigin}/statistics`;
+        navigateThisTab(`${appOrigin}/statistics`);
         return;
       case "navSettings":
         e.preventDefault();
-        window.location.href = `${appOrigin}/settings`;
+        navigateThisTab(`${appOrigin}/settings`);
         return;
       case "navPrivacy":
         e.preventDefault();
-        window.location.href = `${appOrigin}/privacy`;
+        navigateThisTab(`${appOrigin}/privacy`);
         return;
       case "navShortcuts":
         e.preventDefault();
-        window.location.href = `${appOrigin}/shortcuts`;
+        navigateThisTab(`${appOrigin}/shortcuts`);
         return;
       case "closeModal":
         e.preventDefault();
